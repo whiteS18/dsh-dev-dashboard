@@ -556,9 +556,9 @@ test('repositories resolves and deduplicates task-linked repositories from extRe
     issueId: 'issue-1',
   })
   assert.equal(result.user.username, 'git-tester')
-  assert.deepEqual(result.repositories.map(item => ({ id: item.id, path: item.path, httpUrl: item.httpUrl })), [
-    { id: '101', path: 'backend', httpUrl: 'https://codeup.aliyun.com/org-1/backend.git' },
-    { id: '202', path: 'web-app', httpUrl: 'https://codeup.aliyun.com/org-1/group/web-app.git' },
+  assert.deepEqual(result.repositories.map(item => ({ id: item.id, path: item.path, httpUrl: item.httpUrl, branch: item.branch || '' })), [
+    { id: '101', path: 'backend', httpUrl: 'https://codeup.aliyun.com/org-1/backend.git', branch: 'feat-1' },
+    { id: '202', path: 'web-app', httpUrl: 'https://codeup.aliyun.com/org-1/group/web-app.git', branch: '' },
   ])
 })
 
@@ -763,4 +763,63 @@ test('listPullRequests queries Codeup changeRequests with filters and pullReques
   assert.equal(detail.state, 'merged')
   assert.equal(detail.description, 'Full MR description')
   assert.equal(JSON.stringify(detail).includes(TOKEN), false)
+})
+
+test('detail normalizes Yunxiao empty and rich-text JSON/HTML descriptions cleanly', async () => {
+  const emptyRichJson = JSON.stringify({
+    htmlValue: ' <article class="4ever-article"> <p style="text-align:left;text-indent:0;margin-left:0"> <span> </span> </p> </article>',
+    jsonMLValue: ['root', {}, ['p', {}, ['span', { 'data-type': 'text' }, ['span', { 'data-type': 'leaf' }, '']]]],
+  })
+  const populatedRichJson = JSON.stringify({
+    htmlValue: '<article class="4ever-article"><h2>报错原因</h2><p>更新<strong>商贸拓客</strong>时返回 <code>500</code></p><ul><li><p><span>检查请求参数</span></p></li><li><p><span>查看 <a href="https://example.com/logs">日志</a> 和 <a href="javascript:alert(1)">危险链接</a></span></p></li></ul><pre><code class="language-sql">SELECT * FROM t WHERE a &lt; b;\n</code></pre></article>',
+    jsonMLValue: ['root', {}],
+  })
+  const jsonMlOnly = JSON.stringify({
+    htmlValue: '',
+    jsonMLValue: ['root', {}, ['p', {}, ['span', { 'data-type': 'text' }, ['span', { 'data-type': 'leaf' }, '来自 JsonML 的描述']]]],
+  })
+  const emptyRawHtml = '<article class="4ever-article"><p>&nbsp;<br/></p></article>'
+
+  const cases = {
+    'empty-json': { description: emptyRichJson, formatType: 'RICHTEXT' },
+    'rich-json': { description: populatedRichJson, formatType: 'RICHTEXT' },
+    'jsonml-only': { description: jsonMlOnly, formatType: 'RICHTEXT' },
+    'empty-html': { description: emptyRawHtml, formatType: 'HTML' },
+    'plain-json': { description: '{"status":500,"message":"error"}', formatType: null },
+  }
+
+  const { fetchImpl } = mockFetch((call) => {
+    const id = pathname(call).split('/').pop()
+    const payload = cases[id]
+    assert.ok(payload, `unexpected id ${id}`)
+    return response({
+      ...workitem(id, { assignedTo: USER_ID }),
+      ...payload,
+    })
+  })
+
+  const api = createCodeupApi(fetchImpl)
+
+  const emptyResult = await api.detail({ token: TOKEN, organizationId: ORG_ID, issueId: 'empty-json' })
+  assert.equal(emptyResult.description, '')
+
+  const richResult = await api.detail({ token: TOKEN, organizationId: ORG_ID, issueId: 'rich-json' })
+  assert.equal(richResult.formatType, 'MARKDOWN')
+  assert.ok(richResult.description.includes('## 报错原因'))
+  assert.ok(richResult.description.includes('更新**商贸拓客**时返回 `500`'))
+  assert.ok(richResult.description.includes('- 检查请求参数'))
+  assert.ok(richResult.description.includes('[日志](https://example.com/logs)'))
+  assert.ok(richResult.description.includes('危险链接'))
+  assert.equal(richResult.description.includes('javascript:'), false)
+  assert.ok(richResult.description.includes('```sql\nSELECT * FROM t WHERE a < b;\n```'))
+
+  const jsonMlResult = await api.detail({ token: TOKEN, organizationId: ORG_ID, issueId: 'jsonml-only' })
+  assert.equal(jsonMlResult.description, '来自 JsonML 的描述')
+  assert.equal(jsonMlResult.formatType, 'MARKDOWN')
+
+  const emptyHtmlResult = await api.detail({ token: TOKEN, organizationId: ORG_ID, issueId: 'empty-html' })
+  assert.equal(emptyHtmlResult.description, '')
+
+  const plainJsonResult = await api.detail({ token: TOKEN, organizationId: ORG_ID, issueId: 'plain-json' })
+  assert.equal(plainJsonResult.description, '{"status":500,"message":"error"}')
 })

@@ -118,6 +118,7 @@ window.__ModuleLoader__.load({
       relationParticipant: '参与人',
       actionStart: '开始',
       actionContinue: '继续',
+      actionHandle: '处理',
       cloneModalTitleStart: '开始任务',
       cloneModalTitleContinue: '继续任务',
       cloneLoading: '正在查询该任务关联的仓库并依次克隆到 ~/project…',
@@ -132,7 +133,25 @@ window.__ModuleLoader__.load({
       cloneOpeningWorkspace: '正在以该仓库开启工作区…',
       cloneStartingAgent: '正在启动任务开发会话…',
       cloneWorkspaceError: '仓库已就绪，但自动开启工作区失败。',
-      skillKickoffError: '工作区已开启，但技能流程启动失败。',
+      skillKickoffError: '工作区已开启，但自动发送消息失败。',
+      sessionUnavailable: '工作区已开启，但当前环境不支持自动发送消息（remote.session 不可用）。',
+      promptSettings: '消息模板',
+      promptSettingsTitle: '自动发送消息设置',
+      promptSettingsEnabled: '点击开始 / 继续 / 处理时自动新建会话并发送消息',
+      promptSettingsConfirm: '发送前弹出预览，允许编辑后再发送',
+      promptSettingsTabTaskStart: '任务 · 开始',
+      promptSettingsTabTaskContinue: '任务 · 继续',
+      promptSettingsTabPrHandle: 'PR · 处理',
+      promptSettingsTemplateLabel: '消息内容模板',
+      promptSettingsTemplatePlaceholder: '输入自动发送给 AI 的消息模板，留空则使用默认模板…',
+      promptSettingsVarsHint: '点击下方变量可插入到模板中：',
+      promptSettingsReset: '恢复默认',
+      promptSettingsSave: '保存设置',
+      promptSettingsSaveError: '消息模板保存失败，请重试。',
+      promptSettingsReadonly: '当前配置不可写，无法保存消息模板设置。',
+      promptPreviewHint: '工作区已就绪。确认或修改以下消息后，将打开工作区、新建会话并发送给 AI：',
+      promptPreviewSend: '确认发送',
+      promptPreviewSkip: '跳过发送，仅打开工作区',
       copyCode: '复制代码',
       copied: '已复制',
       footnotes: '注释',
@@ -230,7 +249,7 @@ window.__ModuleLoader__.load({
       prFilesChanged: '个文件',
       prDescription: 'PR 描述',
       prTruncated: '结果可能不完整：仓库或 PR 数量较多，仅展示最近更新的部分结果。请选择单个仓库查看完整列表。',
-      prStartModalTitle: '开始处理 PR',
+      prStartModalTitle: '处理 PR',
       prStartLoading: '正在克隆该 PR 对应的仓库到 ~/project…',
     }
 
@@ -331,6 +350,7 @@ window.__ModuleLoader__.load({
       relationParticipant: 'Participating',
       actionStart: 'Start',
       actionContinue: 'Continue',
+      actionHandle: 'Handle',
       cloneModalTitleStart: 'Start task',
       cloneModalTitleContinue: 'Continue task',
       cloneLoading: 'Checking associated repositories and cloning to ~/project…',
@@ -345,7 +365,25 @@ window.__ModuleLoader__.load({
       cloneOpeningWorkspace: 'Opening workspace for the repository…',
       cloneStartingAgent: 'Starting the task session…',
       cloneWorkspaceError: 'Repositories are ready, but opening the workspace failed.',
-      skillKickoffError: 'The workspace opened, but the skill flow failed to start.',
+      skillKickoffError: 'The workspace opened, but sending the message failed.',
+      sessionUnavailable: 'The workspace opened, but automatic message sending is unavailable in this environment (remote.session missing).',
+      promptSettings: 'Prompt templates',
+      promptSettingsTitle: 'Auto-send message settings',
+      promptSettingsEnabled: 'Automatically create a new session and send a message on Start / Continue / Handle',
+      promptSettingsConfirm: 'Preview and allow editing before sending',
+      promptSettingsTabTaskStart: 'Task · Start',
+      promptSettingsTabTaskContinue: 'Task · Continue',
+      promptSettingsTabPrHandle: 'PR · Handle',
+      promptSettingsTemplateLabel: 'Message template',
+      promptSettingsTemplatePlaceholder: 'Enter the message template sent to AI (leave blank for default)…',
+      promptSettingsVarsHint: 'Click a variable to insert into the template:',
+      promptSettingsReset: 'Reset default',
+      promptSettingsSave: 'Save settings',
+      promptSettingsSaveError: 'Could not save message settings. Try again.',
+      promptSettingsReadonly: 'Configuration is read-only, so message settings cannot be saved.',
+      promptPreviewHint: 'Workspace is ready. Review or edit the message below, then open the workspace and send it to AI:',
+      promptPreviewSend: 'Send message',
+      promptPreviewSkip: 'Skip and open workspace only',
       copyCode: 'Copy code',
       copied: 'Copied',
       footnotes: 'Footnotes',
@@ -443,7 +481,7 @@ window.__ModuleLoader__.load({
       prFilesChanged: 'files',
       prDescription: 'PR description',
       prTruncated: 'Results may be incomplete because there are many repositories or pull requests. Select a single repository to see all PRs.',
-      prStartModalTitle: 'Start PR',
+      prStartModalTitle: 'Handle PR',
       prStartLoading: 'Cloning the PR repository to ~/project…',
     }
 
@@ -557,6 +595,16 @@ window.__ModuleLoader__.load({
       },
       h('rect', { x: 9, y: 9, width: 12, height: 12, rx: 2 }),
       h('path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' }))
+    }
+
+    function MessageIcon({ size = 14 } = {}) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round',
+        strokeLinejoin: 'round', 'aria-hidden': true,
+      },
+      h('path', { d: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' }),
+      h('path', { d: 'M8 9h8M8 13h5' }))
     }
 
     function copyText(text) {
@@ -935,6 +983,483 @@ window.__ModuleLoader__.load({
       return { kind, label, className }
     }
 
+    const HTML_VOID_TAGS = new Set([
+      'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+      'link', 'meta', 'param', 'source', 'track', 'wbr',
+    ])
+
+    const HTML_SKIP_TAGS = new Set(['script', 'style', 'noscript', 'template'])
+
+    const HTML_NAMED_ENTITIES = {
+      nbsp: ' ',
+      amp: '&',
+      lt: '<',
+      gt: '>',
+      quot: '"',
+      apos: "'",
+      ldquo: '\u201c',
+      rdquo: '\u201d',
+      lsquo: '\u2018',
+      rsquo: '\u2019',
+      mdash: '\u2014',
+      ndash: '\u2013',
+      hellip: '\u2026',
+      copy: '\u00a9',
+      reg: '\u00ae',
+      trade: '\u2122',
+    }
+
+    function decodeHtmlEntities(text) {
+      if (!text || !text.includes('&')) return text
+      return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity) => {
+        if (entity[0] === '#') {
+          const isHex = entity[1] === 'x' || entity[1] === 'X'
+          const code = Number.parseInt(entity.slice(isHex ? 2 : 1), isHex ? 16 : 10)
+          if (!Number.isInteger(code) || code < 0 || code > 0x10ffff) return match
+          if (code === 0xa0) return ' '
+          try { return String.fromCodePoint(code) } catch (_error) { return match }
+        }
+        const lower = entity.toLowerCase()
+        return Object.hasOwn(HTML_NAMED_ENTITIES, lower) ? HTML_NAMED_ENTITIES[lower] : match
+      })
+    }
+
+    function stripInvisibleChars(text) {
+      return String(text || '').replace(/\u00a0/g, ' ').replace(/[\u200b-\u200d\ufeff]/g, '')
+    }
+
+    function findHtmlTagEnd(html, startIndex) {
+      let quote = ''
+      for (let i = startIndex; i < html.length; i += 1) {
+        const ch = html[i]
+        if (quote) {
+          if (ch === quote) quote = ''
+        } else if (ch === '"' || ch === "'") {
+          quote = ch
+        } else if (ch === '>') {
+          return i
+        }
+      }
+      return -1
+    }
+
+    function parseHtmlAttrs(raw) {
+      const attrs = {}
+      if (!raw) return attrs
+      const attrRe = /([A-Za-z_:@][A-Za-z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
+      let match
+      while ((match = attrRe.exec(raw)) !== null) {
+        const name = match[1].toLowerCase()
+        const val = match[2] ?? match[3] ?? match[4] ?? ''
+        attrs[name] = decodeHtmlEntities(val)
+      }
+      return attrs
+    }
+
+    function parseHtmlToAst(html) {
+      const root = { tag: 'root', attrs: {}, children: [] }
+      const stack = [root]
+      let i = 0
+      const len = html.length
+
+      while (i < len) {
+        const lt = html.indexOf('<', i)
+        if (lt < 0) {
+          if (i < len) stack[stack.length - 1].children.push(decodeHtmlEntities(html.slice(i)))
+          break
+        }
+        if (lt > i) {
+          stack[stack.length - 1].children.push(decodeHtmlEntities(html.slice(i, lt)))
+        }
+        if (html.startsWith('<!--', lt)) {
+          const endComment = html.indexOf('-->', lt + 4)
+          i = endComment >= 0 ? endComment + 3 : len
+          continue
+        }
+        if (html[lt + 1] === '!' || html[lt + 1] === '?') {
+          const gt = findHtmlTagEnd(html, lt + 2)
+          i = gt >= 0 ? gt + 1 : len
+          continue
+        }
+        const gt = findHtmlTagEnd(html, lt + 1)
+        if (gt < 0) {
+          stack[stack.length - 1].children.push(decodeHtmlEntities(html.slice(lt)))
+          break
+        }
+        const rawTag = html.slice(lt + 1, gt).trim()
+        if (!rawTag) {
+          i = gt + 1
+          continue
+        }
+        if (rawTag[0] === '/') {
+          const closeName = rawTag.slice(1).trim().split(/\s+/, 1)[0].toLowerCase()
+          for (let s = stack.length - 1; s >= 1; s -= 1) {
+            if (stack[s].tag === closeName) {
+              stack.length = s
+              break
+            }
+          }
+          i = gt + 1
+          continue
+        }
+        const tagMatch = /^([A-Za-z][A-Za-z0-9:_-]*)([\s\S]*)$/.exec(rawTag)
+        if (!tagMatch) {
+          stack[stack.length - 1].children.push(decodeHtmlEntities(html.slice(lt, gt + 1)))
+          i = gt + 1
+          continue
+        }
+        const tag = tagMatch[1].toLowerCase()
+        let attrPart = tagMatch[2] || ''
+        const selfClosing = /\/\s*$/.test(attrPart)
+        if (selfClosing) attrPart = attrPart.replace(/\/\s*$/, '')
+
+        if (HTML_SKIP_TAGS.has(tag)) {
+          if (!selfClosing) {
+            const closeRe = new RegExp(`</${tag}\\s*>`, 'i')
+            const rest = html.slice(gt + 1)
+            const closeMatch = closeRe.exec(rest)
+            i = closeMatch ? gt + 1 + closeMatch.index + closeMatch[0].length : len
+          } else {
+            i = gt + 1
+          }
+          continue
+        }
+        const node = { tag, attrs: parseHtmlAttrs(attrPart), children: [] }
+        stack[stack.length - 1].children.push(node)
+        if (!selfClosing && !HTML_VOID_TAGS.has(tag) && stack.length < 128) {
+          stack.push(node)
+        }
+        i = gt + 1
+      }
+      return root
+    }
+
+    function jsonMLToAst(node, depth = 0) {
+      if (typeof node === 'string') return node
+      if (!Array.isArray(node) || node.length === 0 || depth > 64) return ''
+      const tag = typeof node[0] === 'string' ? node[0].toLowerCase() : 'span'
+      let attrs = {}
+      let startIndex = 1
+      if (node[1] && typeof node[1] === 'object' && !Array.isArray(node[1])) {
+        attrs = Object.fromEntries(
+          Object.entries(node[1]).map(([key, val]) => [key.toLowerCase(), typeof val === 'string' ? val : String(val ?? '')]),
+        )
+        startIndex = 2
+      }
+      if (HTML_SKIP_TAGS.has(tag)) return ''
+      const children = []
+      for (let idx = startIndex; idx < node.length; idx += 1) {
+        const child = jsonMLToAst(node[idx], depth + 1)
+        if (child !== '') children.push(child)
+      }
+      return { tag, attrs, children }
+    }
+
+    function extractPreText(node) {
+      if (typeof node === 'string') return node
+      if (!node || typeof node !== 'object') return ''
+      if (node.tag === 'br') return '\n'
+      const inner = (node.children || []).map(extractPreText).join('')
+      if (node.tag === 'p' || node.tag === 'div') return `${inner}\n`
+      return inner
+    }
+
+    function detectCodeLanguage(node) {
+      const candidates = [node?.attrs?.['data-language'], node?.attrs?.class]
+      for (const child of node?.children || []) {
+        if (child && typeof child === 'object' && child.tag === 'code') {
+          candidates.push(child.attrs?.['data-language'], child.attrs?.class)
+        }
+      }
+      for (const raw of candidates) {
+        const text = typeof raw === 'string' ? raw.trim() : ''
+        if (!text) continue
+        const match = /(?:^|\s)(?:language|lang)-([A-Za-z0-9_+#.-]+)/i.exec(text)
+        if (match) return match[1]
+        if (/^[A-Za-z0-9_+#.-]+$/.test(text) && !text.includes('4ever')) return text
+      }
+      return ''
+    }
+
+    function wrapInlineMarker(content, marker) {
+      const cleaned = stripInvisibleChars(content)
+      const core = cleaned.trim()
+      if (!core) return ''
+      const lead = /^\s/.test(cleaned) ? ' ' : ''
+      const trail = /\s$/.test(cleaned) ? ' ' : ''
+      return `${lead}${marker}${core}${marker}${trail}`
+    }
+
+    function wrapInlineCode(content) {
+      const cleaned = stripInvisibleChars(content)
+      const core = cleaned.trim()
+      if (!core) return ''
+      const lead = /^\s/.test(cleaned) ? ' ' : ''
+      const trail = /\s$/.test(cleaned) ? ' ' : ''
+      let ticks = '`'
+      while (core.includes(ticks)) ticks += '`'
+      const pad = core.startsWith('`') || core.endsWith('`') ? ' ' : ''
+      return `${lead}${ticks}${pad}${core}${pad}${ticks}${trail}`
+    }
+
+    function cleanBlockLines(text) {
+      return stripInvisibleChars(text)
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map(line => line.trim())
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+    }
+
+    function renderAstToMarkdown(root) {
+      const codeBlocks = []
+
+      function renderChildren(children, listDepth) {
+        return (children || []).map(child => renderNode(child, listDepth)).join('')
+      }
+
+      function renderList(listNode, ordered, listDepth) {
+        const items = []
+        let index = 1
+        const indent = '  '.repeat(listDepth)
+
+        for (const child of listNode.children || []) {
+          if (!child || typeof child !== 'object') continue
+          if (child.tag === 'ul' || child.tag === 'ol') {
+            const nested = renderList(child, child.tag === 'ol', listDepth + 1)
+            if (nested) items.push(nested)
+            continue
+          }
+          if (child.tag !== 'li') continue
+
+          let checkbox = ''
+          const checkedAttr = child.attrs?.['data-checked']
+          if (checkedAttr === 'true') checkbox = '[x] '
+          else if (checkedAttr === 'false') checkbox = '[ ] '
+
+          const inlineChildren = []
+          const nestedLists = []
+          for (const liChild of child.children || []) {
+            if (liChild && typeof liChild === 'object' && (liChild.tag === 'ul' || liChild.tag === 'ol')) {
+              nestedLists.push(liChild)
+            } else if (liChild && typeof liChild === 'object' && liChild.tag === 'input' && liChild.attrs?.type === 'checkbox') {
+              if (!checkbox) checkbox = Object.hasOwn(liChild.attrs, 'checked') ? '[x] ' : '[ ] '
+            } else {
+              inlineChildren.push(liChild)
+            }
+          }
+
+          const body = cleanBlockLines(renderChildren(inlineChildren, listDepth))
+          const nestedParts = nestedLists
+            .map(sub => renderList(sub, sub.tag === 'ol', listDepth + 1))
+            .filter(Boolean)
+
+          if (!body && nestedParts.length === 0) continue
+
+          const bullet = ordered ? `${index++}. ` : '- '
+          const lines = body ? body.split('\n') : ['']
+          const firstLine = `${indent}${bullet}${checkbox}${lines[0]}`
+          const continuationIndent = `${indent}${' '.repeat(bullet.length)}`
+          const restLines = lines.slice(1).map(line => (line ? `${continuationIndent}${line}` : ''))
+          items.push([firstLine, ...restLines, ...nestedParts].join('\n'))
+        }
+
+        if (items.length === 0) return ''
+        const rendered = items.join('\n')
+        return listDepth === 0 ? `\n\n${rendered}\n\n` : rendered
+      }
+
+      function renderTable(tableNode, listDepth) {
+        const rows = []
+        const collectRows = (node) => {
+          if (!node || typeof node !== 'object') return
+          if (node.tag === 'tr') {
+            const cells = []
+            for (const cell of node.children || []) {
+              if (!cell || typeof cell !== 'object') continue
+              if (cell.tag !== 'th' && cell.tag !== 'td') continue
+              const cellText = cleanBlockLines(renderChildren(cell.children, listDepth))
+                .replace(/\n+/g, ' ')
+                .replace(/\|/g, '\\|')
+              cells.push(cellText)
+            }
+            if (cells.some(Boolean)) rows.push(cells)
+            return
+          }
+          for (const child of node.children || []) collectRows(child)
+        }
+        collectRows(tableNode)
+        if (rows.length === 0) return ''
+
+        const colCount = Math.max(...rows.map(row => row.length))
+        const padRow = row => `| ${Array.from({ length: colCount }, (_, idx) => row[idx] || '').join(' | ')} |`
+        const header = padRow(rows[0])
+        const separator = `| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`
+        const body = rows.slice(1).map(padRow)
+        return `\n\n${[header, separator, ...body].join('\n')}\n\n`
+      }
+
+      function renderNode(node, listDepth) {
+        if (typeof node === 'string') {
+          return stripInvisibleChars(node).replace(/[ \t\r\n]+/g, ' ')
+        }
+        if (!node || typeof node !== 'object') return ''
+        const { tag, attrs = {}, children = [] } = node
+
+        if (tag === 'br') return '\n'
+        if (tag === 'hr') return '\n\n---\n\n'
+        if (tag === 'pre') {
+          const rawCode = stripInvisibleChars(extractPreText(node)).replace(/\r\n?/g, '\n').replace(/\n$/, '')
+          if (!rawCode.trim()) return ''
+          const lang = detectCodeLanguage(node)
+          let fence = '```'
+          while (rawCode.includes(fence)) fence += '`'
+          const block = `${fence}${lang}\n${rawCode}\n${fence}`
+          const token = `\u0000CB${codeBlocks.length}\u0000`
+          codeBlocks.push(block)
+          return `\n\n${token}\n\n`
+        }
+        if (tag === 'code') return wrapInlineCode(renderChildren(children, listDepth))
+        if (tag === 'strong' || tag === 'b') return wrapInlineMarker(renderChildren(children, listDepth), '**')
+        if (tag === 'em' || tag === 'i') return wrapInlineMarker(renderChildren(children, listDepth), '*')
+        if (tag === 'del' || tag === 's' || tag === 'strike') return wrapInlineMarker(renderChildren(children, listDepth), '~~')
+        if (tag === 'a') {
+          const href = safeHref(attrs.href)
+          const label = cleanBlockLines(renderChildren(children, listDepth)).replace(/\n+/g, ' ')
+          if (!href) return label
+          return `[${label || href}](${href})`
+        }
+        if (tag === 'img') {
+          const src = safeHref(attrs.src)
+          const alt = stripInvisibleChars(attrs.alt || '').trim().replace(/\]/g, '\\]')
+          if (!src) return alt
+          return `![${alt}](${src})`
+        }
+        if (/^h[1-6]$/.test(tag)) {
+          const level = Number(tag[1])
+          const text = cleanBlockLines(renderChildren(children, listDepth)).replace(/\n+/g, ' ')
+          return text ? `\n\n${'#'.repeat(level)} ${text}\n\n` : ''
+        }
+        if (tag === 'blockquote') {
+          const inner = cleanBlockLines(renderChildren(children, listDepth))
+          if (!inner) return ''
+          const quoted = inner.split('\n').map(line => (line ? `> ${line}` : '>')).join('\n')
+          return `\n\n${quoted}\n\n`
+        }
+        if (tag === 'ul') return renderList(node, false, listDepth)
+        if (tag === 'ol') return renderList(node, true, listDepth)
+        if (tag === 'table') return renderTable(node, listDepth)
+        if (tag === 'p') {
+          const inner = cleanBlockLines(renderChildren(children, listDepth))
+          return inner ? `\n\n${inner}\n\n` : ''
+        }
+        if (tag === 'div') {
+          const inner = renderChildren(children, listDepth)
+          return inner.trim() ? `\n\n${inner.trim()}\n\n` : ''
+        }
+        return renderChildren(children, listDepth)
+      }
+
+      let output = renderNode(root, 0)
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map(line => {
+          const trimmedEnd = line.replace(/[ \t]+$/, '')
+          return /^ {2,}(?:[-*+]|\d+\.)\s/.test(trimmedEnd) ? trimmedEnd : trimmedEnd.replace(/^[ \t]+/, '')
+        })
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+
+      for (let idx = 0; idx < codeBlocks.length; idx += 1) {
+        output = output.replace(`\u0000CB${idx}\u0000`, () => codeBlocks[idx])
+      }
+      return output.trim()
+    }
+
+    function htmlToMarkdown(html) {
+      if (typeof html !== 'string' || !html.trim()) return ''
+      return renderAstToMarkdown(parseHtmlToAst(html))
+    }
+
+    function jsonMLToMarkdown(jsonML) {
+      if (!Array.isArray(jsonML) || jsonML.length === 0) return ''
+      const ast = jsonMLToAst(jsonML)
+      return ast && typeof ast === 'object' ? renderAstToMarkdown(ast) : ''
+    }
+
+    function parseRichTextEnvelope(value) {
+      let obj = null
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        obj = value
+      } else if (typeof value === 'string') {
+        const trimmed = value.trim()
+        if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return null
+        try {
+          const parsed = JSON.parse(trimmed)
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) obj = parsed
+        } catch (_error) {
+          return null
+        }
+      }
+      if (!obj) return null
+      const hasHtmlValue = typeof obj.htmlValue === 'string'
+      const hasJsonMLValue = Array.isArray(obj.jsonMLValue)
+      if (!hasHtmlValue && !hasJsonMLValue) return null
+      return {
+        htmlValue: hasHtmlValue ? obj.htmlValue : '',
+        jsonMLValue: hasJsonMLValue ? obj.jsonMLValue : null,
+      }
+    }
+
+    function looksLikeHtmlDocument(text) {
+      const trimmed = text.trim()
+      if (!trimmed.startsWith('<') || !trimmed.endsWith('>')) return false
+      return /^<(?:article|p|div|section|main|ul|ol|h[1-6]|blockquote|table|pre)\b/i.test(trimmed)
+    }
+
+    function normalizeRichDescription(rawDescription, rawFormatType = null) {
+      const formatType = typeof rawFormatType === 'string' && rawFormatType.trim() ? rawFormatType.trim() : null
+      const envelope = parseRichTextEnvelope(rawDescription)
+      if (envelope) {
+        const fromHtml = envelope.htmlValue ? htmlToMarkdown(envelope.htmlValue) : ''
+        const converted = fromHtml || (envelope.jsonMLValue ? jsonMLToMarkdown(envelope.jsonMLValue) : '')
+        return {
+          description: converted,
+          formatType: converted ? 'MARKDOWN' : formatType,
+        }
+      }
+
+      const text = typeof rawDescription === 'string' ? rawDescription : ''
+      if (!stripInvisibleChars(text).trim()) {
+        return { description: '', formatType }
+      }
+
+      const upperFormat = (formatType || '').toUpperCase()
+      if (upperFormat === 'RICHTEXT' || upperFormat === 'HTML') {
+        const hasHtmlSyntax = /<\/?[a-z][\w:-]*(?:\s[^<>]*)?\/?>/i.test(text) || /&(?:#x[0-9a-f]+|#\d+|nbsp|amp|lt|gt|quot|apos);/i.test(text)
+        if (hasHtmlSyntax) {
+          const converted = htmlToMarkdown(text)
+          return {
+            description: converted,
+            formatType: converted ? 'MARKDOWN' : formatType,
+          }
+        }
+        return { description: stripInvisibleChars(text).trim() ? text : '', formatType }
+      }
+
+      if (upperFormat !== 'MARKDOWN' && looksLikeHtmlDocument(text)) {
+        const converted = htmlToMarkdown(text)
+        return {
+          description: converted,
+          formatType: converted ? 'MARKDOWN' : formatType,
+        }
+      }
+
+      return { description: text, formatType }
+    }
+
     function looksLikeMarkdown(text) {
       if (typeof text !== 'string' || !text.trim()) return false
       return /(^|\n)\s*(#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s+|```|---+\s*$)/m.test(text)
@@ -1078,11 +1603,12 @@ window.__ModuleLoader__.load({
     }
 
     function MarkdownDescription({ t, detail }) {
-      const text = typeof detail?.description === 'string' ? detail.description : ''
+      const normalized = normalizeRichDescription(detail?.description, detail?.formatType)
+      const text = normalized.description
       if (!text.trim()) {
         return h('div', { className: `${CN}__description ${CN}__descriptionEmpty` }, t('noDescription'))
       }
-      if (isMarkdownDescription(detail)) {
+      if (isMarkdownDescription(normalized)) {
         if (DshMarkdownText) {
           return h('div', { className: `${CN}__description ${CN}__descriptionMarkdown` },
             h(DshMarkdownText, {
@@ -1239,19 +1765,96 @@ window.__ModuleLoader__.load({
       }
     }
 
-    async function launchTaskSkillSession(sessionRemote, { workspaceId, prompt }) {
+    const DEFAULT_TASK_START_TEMPLATE = [
+      '/grill-with-docs /to-spec /to-tickets /implement',
+      '',
+      '这是来自 {{platform}} 的任务，请按 Matt Pocock 技能流程完成开发修复：',
+      '',
+      '1. 先用 grill-with-docs 拷问澄清需求与方案（必要时沉淀 ADR / 术语表）；',
+      '2. 澄清后用 to-spec 综合产出 spec；',
+      '3. 用 to-tickets 拆成可逐票实施的切片；',
+      '4. 用 implement 逐票实现（驱动 tdd、类型检查，完成后 code-review 并提交到当前分支）。',
+      '',
+      '任务信息：',
+      '{{meta}}',
+      '',
+      '任务描述：',
+      '{{description}}',
+    ].join('\n')
+
+    const DEFAULT_TASK_CONTINUE_TEMPLATE = [
+      '/grill-with-docs /to-spec /to-tickets /implement',
+      '',
+      '这是来自 {{platform}} 的进行中任务，请基于当前仓库已有进度继续完成开发修复：',
+      '',
+      '1. 先检查当前分支状态、已有提交与未完成改动，梳理当前进度；',
+      '2. 结合任务信息与剩余需求，继续推进实现、测试与类型检查；',
+      '3. 完成后进行 code-review 并整理提交到当前分支。',
+      '',
+      '任务信息：',
+      '{{meta}}',
+      '',
+      '任务描述：',
+      '{{description}}',
+    ].join('\n')
+
+    const DEFAULT_PR_HANDLE_TEMPLATE = [
+      '这是来自 {{platform}} 的 Pull Request，请帮助处理与评审该 PR：',
+      '',
+      '1. 检查当前仓库状态并切换到对应 PR 源分支（必要时先拉取远端分支）；',
+      '2. 审阅变更内容，检查潜在缺陷、类型检查/测试与合并冲突情况；',
+      '3. 结合 PR 描述与代码现状给出评审意见或完成必要的修改与验证。',
+      '',
+      'PR 信息：',
+      '{{meta}}',
+      '',
+      'PR 描述：',
+      '{{description}}',
+    ].join('\n')
+
+    const TASK_PROMPT_VARS = ['platform', 'title', 'serial', 'type', 'status', 'project', 'url', 'meta', 'description']
+    const PR_PROMPT_VARS = ['platform', 'repo', 'title', 'serial', 'state', 'sourceBranch', 'targetBranch', 'branches', 'author', 'reviewers', 'url', 'meta', 'description']
+
+    function normalizeAutoPromptConfig(raw) {
+      const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+      return {
+        enabled: source.enabled !== false,
+        confirmBeforeSend: Boolean(source.confirmBeforeSend),
+        taskStart: typeof source.taskStart === 'string' ? source.taskStart : '',
+        taskContinue: typeof source.taskContinue === 'string' ? source.taskContinue : '',
+        prHandle: typeof source.prHandle === 'string' ? source.prHandle : '',
+      }
+    }
+
+    function renderPromptTemplate(template, vars) {
+      return String(template || '').replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key) => (
+        Object.hasOwn(vars, key) ? String(vars[key] ?? '') : match
+      )).trim()
+    }
+
+    async function launchTaskSkillSession(sessionRemote, uiWorkspace, { workspaceId, prompt }) {
       const created = remoteValue(await sessionRemote.create({ workspaceId }))
       const sessionId = created?.sessionId
       if (!sessionId) throw new Error('session/create returned no sessionId')
-      remoteValue(await sessionRemote.prompt({
-        requestId: newSessionRequestId(),
-        sessionId,
-        mode: 'queue',
-        content: [{ type: 'text', text: prompt }],
-      }))
+      if (uiWorkspace) {
+        const focusFn = uiWorkspace.openSession ?? uiWorkspace.selectSession ?? uiWorkspace.focusSession
+        if (typeof focusFn === 'function') {
+          try { await focusFn.call(uiWorkspace, sessionId) } catch (_error) { /* Best-effort UI focus. */ }
+        }
+      }
+      const text = String(prompt || '').trim()
+      if (text) {
+        remoteValue(await sessionRemote.prompt({
+          requestId: newSessionRequestId(),
+          sessionId,
+          mode: 'queue',
+          content: [{ type: 'text', text }],
+        }))
+      }
+      return sessionId
     }
 
-    function buildTaskSkillPrompt({ platform, issue, detail }) {
+    function buildTaskSkillPrompt({ platform, issue, detail, actionKind = 'start', autoPrompt = null }) {
       const source = detail && typeof detail === 'object' ? detail : {}
       const fallback = issue && typeof issue === 'object' ? issue : {}
       const pick = (key) => source[key] ?? fallback[key]
@@ -1262,33 +1865,39 @@ window.__ModuleLoader__.load({
       const statusName = (typeof statusValue === 'object'
         ? statusValue?.name || statusValue?.displayName
         : statusValue) || pick('statusName') || pick('logicalStatus') || ''
+      const projectName = pick('space')?.name || pick('project')?.name || ''
       const url = taskIssueUrl(platform, issue, detail)
       const platformLabel = platform === 'github' ? 'GitHub' : 'Codeup（云效）'
-      const description = String(pick('description') || '').trim()
-      return [
-        '/grill-with-docs /to-spec /to-tickets /implement',
-        '',
-        `这是来自 ${platformLabel} 的任务，请按 Matt Pocock 技能流程完成开发修复：`,
-        '',
-        '1. 先用 grill-with-docs 拷问澄清需求与方案（必要时沉淀 ADR / 术语表）；',
-        '2. 澄清后用 to-spec 综合产出 spec；',
-        '3. 用 to-tickets 拆成可逐票实施的切片；',
-        '4. 用 implement 逐票实现（驱动 tdd、类型检查，完成后 code-review 并提交到当前分支）。',
-        '',
-        '任务信息：',
+      const description = normalizeRichDescription(pick('description'), pick('formatType')).description.trim()
+      const meta = [
         `- 平台：${platformLabel}`,
         title ? `- 标题：${title}` : false,
         serial ? `- 编号：${serial}` : false,
         typeName ? `- 类型：${typeName}` : false,
         statusName ? `- 状态：${statusName}` : false,
+        projectName ? `- 项目：${projectName}` : false,
         url ? `- 链接：${url}` : false,
-        '',
-        '任务描述：',
-        description || '（无描述）',
-      ].filter(line => line !== false).join('\n')
+      ].filter(Boolean).join('\n')
+      const config = normalizeAutoPromptConfig(autoPrompt)
+      const isContinue = actionKind === 'continue'
+      const customTemplate = isContinue ? config.taskContinue : config.taskStart
+      const template = customTemplate.trim()
+        ? customTemplate
+        : (isContinue ? DEFAULT_TASK_CONTINUE_TEMPLATE : DEFAULT_TASK_START_TEMPLATE)
+      return renderPromptTemplate(template, {
+        platform: platformLabel,
+        title,
+        serial,
+        type: typeName,
+        status: statusName,
+        project: projectName,
+        url,
+        meta,
+        description: description || '（无描述）',
+      })
     }
 
-    function buildPrSkillPrompt({ platform, pr, detail }) {
+    function buildPrSkillPrompt({ platform, pr, detail, autoPrompt = null }) {
       const source = detail && typeof detail === 'object' ? detail : {}
       const fallback = pr && typeof pr === 'object' ? pr : {}
       const pick = (key) => source[key] ?? fallback[key]
@@ -1297,36 +1906,45 @@ window.__ModuleLoader__.load({
       const repoName = pick('repositoryName') || pick('repositoryId') || ''
       const sourceBranch = pick('sourceBranch') || ''
       const targetBranch = pick('targetBranch') || ''
+      const branches = (sourceBranch || targetBranch) ? `${sourceBranch || '—'} -> ${targetBranch || '—'}` : ''
       const authorName = pick('author')?.name || ''
       const reviewers = displayNames(pick('reviewers'))
+      const reviewersClean = reviewers && reviewers !== '—' ? reviewers : ''
       const stateText = pick('state') || ''
       const hasConflict = pick('hasConflict')
       const external = prExternalLink(key => key, platform, pr, detail)
       const url = external?.href || ''
       const platformLabel = platform === 'github' ? 'GitHub' : 'Codeup（云效）'
-      const description = String(pick('description') || '').trim()
-      return [
-        `这是来自 ${platformLabel} 的 Pull Request，请帮助处理与评审该 PR：`,
-        '',
-        '1. 检查当前仓库状态并切换到对应 PR 源分支（必要时先拉取远端分支）；',
-        '2. 审阅变更内容，检查潜在缺陷、类型检查/测试与合并冲突情况；',
-        '3. 结合 PR 描述与代码现状给出评审意见或完成必要的修改与验证。',
-        '',
-        'PR 信息：',
+      const description = normalizeRichDescription(pick('description'), pick('formatType')).description.trim()
+      const meta = [
         `- 平台：${platformLabel}`,
         repoName ? `- 仓库：${repoName}` : false,
         title ? `- 标题：${title}` : false,
         serial ? `- 编号：${serial}` : false,
         stateText ? `- 状态：${stateText}` : false,
-        (sourceBranch || targetBranch) ? `- 分支：${sourceBranch || '—'} -> ${targetBranch || '—'}` : false,
+        branches ? `- 分支：${branches}` : false,
         authorName ? `- 创建人：${authorName}` : false,
-        reviewers && reviewers !== '—' ? `- 评审人：${reviewers}` : false,
+        reviewersClean ? `- 评审人：${reviewersClean}` : false,
         hasConflict === true ? '- 合并状态：存在冲突' : false,
         url ? `- 链接：${url}` : false,
-        '',
-        'PR 描述：',
-        description || '（无描述）',
-      ].filter(line => line !== false).join('\n')
+      ].filter(Boolean).join('\n')
+      const config = normalizeAutoPromptConfig(autoPrompt)
+      const template = config.prHandle.trim() ? config.prHandle : DEFAULT_PR_HANDLE_TEMPLATE
+      return renderPromptTemplate(template, {
+        platform: platformLabel,
+        repo: repoName,
+        title,
+        serial,
+        state: stateText,
+        sourceBranch,
+        targetBranch,
+        branches,
+        author: authorName,
+        reviewers: reviewersClean,
+        url,
+        meta,
+        description: description || '（无描述）',
+      })
     }
 
     function DetailRow({ label, value }) {
@@ -1499,7 +2117,7 @@ window.__ModuleLoader__.load({
       return { label: t('cloneStatusFailed'), className: `${CN}__issueBadgeTypeBug` }
     }
 
-    function TaskCloneModal({ t, platform, cloneState, onClose, onRetry }) {
+    function TaskCloneModal({ t, platform, cloneState, onClose, onRetry, onPromptDraftChange, onConfirmSend, onSkipSend }) {
       const open = cloneState.status !== 'idle'
       if (!open) return null
 
@@ -1512,21 +2130,47 @@ window.__ModuleLoader__.load({
       const results = Array.isArray(cloneState.results) ? cloneState.results : []
       const hasFailure = results.some(item => item.status === 'failed')
       const externalLink = issueExternalLink(t, platform, issue, issue)
+      const isConfirmPrompt = cloneState.status === 'confirm-prompt'
+      const promptDraft = typeof cloneState.promptDraft === 'string' ? cloneState.promptDraft : ''
 
-      const footer = [
-        (cloneState.status === 'error' || (cloneState.status === 'done' && hasFailure)) && h('button', {
-          key: 'retry',
-          type: 'button',
-          className: `${CN}__button`,
-          onClick: onRetry,
-        }, t('retry')),
-        h('button', {
-          key: 'close',
-          type: 'button',
-          className: `${CN}__button ${CN}__buttonPrimary`,
-          onClick: onClose,
-        }, t('close')),
-      ].filter(Boolean)
+      const footer = isConfirmPrompt
+        ? [
+            h('button', {
+              key: 'cancel',
+              type: 'button',
+              className: `${CN}__button`,
+              onClick: onClose,
+            }, t('cancel')),
+            h('button', {
+              key: 'skip',
+              type: 'button',
+              className: `${CN}__button`,
+              'data-action': 'skip-send-prompt',
+              onClick: onSkipSend,
+            }, t('promptPreviewSkip')),
+            h('button', {
+              key: 'send',
+              type: 'button',
+              className: `${CN}__button ${CN}__buttonPrimary`,
+              'data-action': 'confirm-send-prompt',
+              disabled: !promptDraft.trim(),
+              onClick: onConfirmSend,
+            }, t('promptPreviewSend')),
+          ]
+        : [
+            (cloneState.status === 'error' || (cloneState.status === 'done' && hasFailure)) && h('button', {
+              key: 'retry',
+              type: 'button',
+              className: `${CN}__button`,
+              onClick: onRetry,
+            }, t('retry')),
+            h('button', {
+              key: 'close',
+              type: 'button',
+              className: `${CN}__button ${CN}__buttonPrimary`,
+              onClick: onClose,
+            }, t('close')),
+          ].filter(Boolean)
 
       return h(DialogModal, {
         open: true,
@@ -1540,6 +2184,16 @@ window.__ModuleLoader__.load({
         cloneState.status === 'loading' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneLoading')),
         cloneState.status === 'opening-workspace' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneOpeningWorkspace')),
         cloneState.status === 'starting-agent' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneStartingAgent')),
+        isConfirmPrompt && h('div', { className: `${CN}__promptPreview` },
+          h('p', { className: `${CN}__hint` }, t('promptPreviewHint')),
+          h('textarea', {
+            className: `${CN}__promptTextarea`,
+            rows: 10,
+            value: promptDraft,
+            'aria-label': t('promptSettingsTemplateLabel'),
+            onChange: event => onPromptDraftChange?.(event.target.value),
+          }),
+        ),
         cloneState.status === 'empty' && h('div', { className: `${CN}__cloneEmpty`, role: 'alert' },
           h('p', { className: `${CN}__warning` }, t('cloneNoRepos')),
           externalLink && h('a', {
@@ -1612,7 +2266,7 @@ window.__ModuleLoader__.load({
       return `${t('loadedCount')} ${loadedCount}+ ${unit}`
     }
 
-    function IssueWorkbench({ t, rpc, workspaces, uiWorkspace, sessionRemote, account, accountTools }) {
+    function IssueWorkbench({ t, rpc, workspaces, uiWorkspace, sessionRemote, autoPrompt, account, accountTools }) {
       const [organizationId, setOrganizationId] = React.useState('')
       const [projectId, setProjectId] = React.useState('all')
       const [reload, setReload] = React.useState(0)
@@ -1855,6 +2509,90 @@ window.__ModuleLoader__.load({
         }
       }, [hasMore, loading, loadingMore, loadMoreError, loadMore])
 
+      const finalizeTaskWorkspaceAndPrompt = React.useCallback(async ({
+        controller, issue, actionKind, baseDir, results, workspaceId, sendPrompt, promptText,
+      }) => {
+        setCloneState({
+          status: 'opening-workspace',
+          issue,
+          actionKind,
+          baseDir,
+          results,
+          workspaceId,
+          promptDraft: promptText,
+          error: '',
+        })
+        try {
+          if (workspaceId) {
+            await uiWorkspace.openWorkspace(workspaceId)
+          }
+          if (controller.signal.aborted) return
+          if (sendPrompt && workspaceId) {
+            if (!canLaunchSkillSession) {
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              setCloneState({
+                status: 'done',
+                issue,
+                actionKind,
+                baseDir,
+                results,
+                error: t('sessionUnavailable'),
+              })
+              return
+            }
+            setCloneState({
+              status: 'starting-agent',
+              issue,
+              actionKind,
+              baseDir,
+              results,
+              error: '',
+            })
+            try {
+              await launchTaskSkillSession(sessionRemote, uiWorkspace, {
+                workspaceId,
+                prompt: promptText,
+              })
+            } catch (skillError) {
+              if (controller.signal.aborted) return
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              const skillMsg = skillError instanceof Error ? skillError.message : String(skillError || '')
+              setCloneState({
+                status: 'done',
+                issue,
+                actionKind,
+                baseDir,
+                results,
+                error: `${t('skillKickoffError')} ${skillMsg}`.trim(),
+              })
+              return
+            }
+          }
+          if (controller.signal.aborted) return
+          if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+          setCloneState({
+            status: 'idle',
+            issue: null,
+            actionKind: 'start',
+            baseDir: '',
+            results: [],
+            error: '',
+          })
+        } catch (workspaceError) {
+          if (controller.signal.aborted) return
+          if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+          const detailMsg = workspaceError instanceof Error ? workspaceError.message : String(workspaceError || '')
+          setCloneState({
+            status: 'done',
+            issue,
+            actionKind,
+            baseDir,
+            results,
+            error: `${t('cloneWorkspaceError')} ${detailMsg}`.trim(),
+          })
+        }
+      }, [canLaunchSkillSession, sessionRemote, uiWorkspace, t])
+
       const startCloneRepos = React.useCallback((issue, actionKind = 'start') => {
         if (!canLoad || !issue?.id) return
         const orgId = issue.organizationId || data?.selectedOrganizationId || selectedOrganizationId
@@ -1926,54 +2664,43 @@ window.__ModuleLoader__.load({
                 }
               }
               if (controller.signal.aborted) return
-              if (primaryWorkspace?.workspaceId) {
-                await uiWorkspace.openWorkspace(primaryWorkspace.workspaceId)
-              }
-              if (controller.signal.aborted) return
-              if (primaryWorkspace?.workspaceId && canLaunchSkillSession) {
-                setCloneState({
-                  status: 'starting-agent',
-                  issue,
-                  actionKind,
-                  baseDir: result?.baseDir || '',
-                  results,
-                  error: '',
-                })
+              const promptConfig = normalizeAutoPromptConfig(autoPrompt)
+              const shouldAutoPrompt = Boolean(primaryWorkspace?.workspaceId && promptConfig.enabled)
+              let promptText = ''
+              if (shouldAutoPrompt) {
                 const detail = await detailPromise
                 if (controller.signal.aborted) return
-                try {
-                  await launchTaskSkillSession(sessionRemote, {
-                    workspaceId: primaryWorkspace.workspaceId,
-                    prompt: buildTaskSkillPrompt({
-                      platform: account.platform,
-                      issue,
-                      detail,
-                    }),
-                  })
-                } catch (skillError) {
-                  if (controller.signal.aborted) return
+                promptText = buildTaskSkillPrompt({
+                  platform: account.platform,
+                  issue,
+                  detail,
+                  actionKind,
+                  autoPrompt: promptConfig,
+                })
+                if (promptConfig.confirmBeforeSend && canLaunchSkillSession) {
                   if (cloneControllerRef.current === controller) cloneControllerRef.current = null
-                  const skillMsg = skillError instanceof Error ? skillError.message : String(skillError || '')
                   setCloneState({
-                    status: 'done',
+                    status: 'confirm-prompt',
                     issue,
                     actionKind,
                     baseDir: result?.baseDir || '',
                     results,
-                    error: `${t('skillKickoffError')} ${skillMsg}`.trim(),
+                    workspaceId: primaryWorkspace.workspaceId,
+                    promptDraft: promptText,
+                    error: '',
                   })
                   return
                 }
               }
-              if (controller.signal.aborted) return
-              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
-              setCloneState({
-                status: 'idle',
-                issue: null,
-                actionKind: 'start',
-                baseDir: '',
-                results: [],
-                error: '',
+              await finalizeTaskWorkspaceAndPrompt({
+                controller,
+                issue,
+                actionKind,
+                baseDir: result?.baseDir || '',
+                results,
+                workspaceId: primaryWorkspace?.workspaceId || '',
+                sendPrompt: shouldAutoPrompt && Boolean(promptText.trim()),
+                promptText,
               })
               return
             } catch (workspaceError) {
@@ -2016,7 +2743,47 @@ window.__ModuleLoader__.load({
             error: message,
           })
         })
-      }, [canLoad, canLaunchSkillSession, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, uiWorkspace, sessionRemote, account.id, account.platform, t])
+      }, [canLoad, canLaunchSkillSession, autoPrompt, finalizeTaskWorkspaceAndPrompt, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, uiWorkspace, account.id, account.platform, t])
+
+      const confirmSendTaskPrompt = React.useCallback(() => {
+        if (cloneState.status !== 'confirm-prompt' || !cloneState.workspaceId) return
+        cloneControllerRef.current?.abort()
+        const controller = new AbortController()
+        cloneControllerRef.current = controller
+        void finalizeTaskWorkspaceAndPrompt({
+          controller,
+          issue: cloneState.issue,
+          actionKind: cloneState.actionKind,
+          baseDir: cloneState.baseDir || '',
+          results: cloneState.results || [],
+          workspaceId: cloneState.workspaceId,
+          sendPrompt: Boolean(String(cloneState.promptDraft || '').trim()),
+          promptText: String(cloneState.promptDraft || '').trim(),
+        })
+      }, [cloneState, finalizeTaskWorkspaceAndPrompt])
+
+      const skipSendTaskPrompt = React.useCallback(() => {
+        if (cloneState.status !== 'confirm-prompt' || !cloneState.workspaceId) return
+        cloneControllerRef.current?.abort()
+        const controller = new AbortController()
+        cloneControllerRef.current = controller
+        void finalizeTaskWorkspaceAndPrompt({
+          controller,
+          issue: cloneState.issue,
+          actionKind: cloneState.actionKind,
+          baseDir: cloneState.baseDir || '',
+          results: cloneState.results || [],
+          workspaceId: cloneState.workspaceId,
+          sendPrompt: false,
+          promptText: '',
+        })
+      }, [cloneState, finalizeTaskWorkspaceAndPrompt])
+
+      const updateTaskPromptDraft = React.useCallback((nextText) => {
+        setCloneState(previous => (previous.status === 'confirm-prompt'
+          ? { ...previous, promptDraft: nextText }
+          : previous))
+      }, [])
 
       const closeCloneModal = React.useCallback(() => {
         cloneControllerRef.current?.abort()
@@ -2173,6 +2940,9 @@ window.__ModuleLoader__.load({
           cloneState,
           onClose: closeCloneModal,
           onRetry: () => startCloneRepos(cloneState.issue, cloneState.actionKind),
+          onPromptDraftChange: updateTaskPromptDraft,
+          onConfirmSend: confirmSendTaskPrompt,
+          onSkipSend: skipSendTaskPrompt,
         }),
       )
     }
@@ -2872,7 +3642,7 @@ window.__ModuleLoader__.load({
     function PullRequestListItem({ t, pr, selected, cloning, onSelect, onStart }) {
       const stateBadge = prStateBadge(t, pr.state)
       const hasBranches = Boolean(pr.sourceBranch || pr.targetBranch)
-      const canStart = pr.state === 'open'
+      const canHandle = pr.state === 'open'
 
       return h('div', {
         role: 'button',
@@ -2909,21 +3679,21 @@ window.__ModuleLoader__.load({
             h('span', null, formatDate(pr.gmtModified)),
           ),
         ),
-        canStart && h('button', {
+        canHandle && h('button', {
           type: 'button',
           className: `${CN}__taskActionBtn ${CN}__taskActionStart`,
-          'data-action': 'start',
+          'data-action': 'handle',
           disabled: Boolean(cloning),
           onClick: (event) => {
             event.stopPropagation()
             onSelect()
             onStart?.(pr)
           },
-        }, t('actionStart')),
+        }, t('actionHandle')),
       ))
     }
 
-    function PrStartModal({ t, platform, cloneState, onClose, onRetry }) {
+    function PrStartModal({ t, platform, cloneState, onClose, onRetry, onPromptDraftChange, onConfirmSend, onSkipSend }) {
       const open = cloneState.status !== 'idle'
       if (!open) return null
 
@@ -2933,21 +3703,47 @@ window.__ModuleLoader__.load({
       const results = Array.isArray(cloneState.results) ? cloneState.results : []
       const hasFailure = results.some(item => item.status === 'failed')
       const externalLink = prExternalLink(t, platform, pr, pr)
+      const isConfirmPrompt = cloneState.status === 'confirm-prompt'
+      const promptDraft = typeof cloneState.promptDraft === 'string' ? cloneState.promptDraft : ''
 
-      const footer = [
-        (cloneState.status === 'error' || (cloneState.status === 'done' && hasFailure)) && h('button', {
-          key: 'retry',
-          type: 'button',
-          className: `${CN}__button`,
-          onClick: onRetry,
-        }, t('retry')),
-        h('button', {
-          key: 'close',
-          type: 'button',
-          className: `${CN}__button ${CN}__buttonPrimary`,
-          onClick: onClose,
-        }, t('close')),
-      ].filter(Boolean)
+      const footer = isConfirmPrompt
+        ? [
+            h('button', {
+              key: 'cancel',
+              type: 'button',
+              className: `${CN}__button`,
+              onClick: onClose,
+            }, t('cancel')),
+            h('button', {
+              key: 'skip',
+              type: 'button',
+              className: `${CN}__button`,
+              'data-action': 'skip-send-prompt',
+              onClick: onSkipSend,
+            }, t('promptPreviewSkip')),
+            h('button', {
+              key: 'send',
+              type: 'button',
+              className: `${CN}__button ${CN}__buttonPrimary`,
+              'data-action': 'confirm-send-prompt',
+              disabled: !promptDraft.trim(),
+              onClick: onConfirmSend,
+            }, t('promptPreviewSend')),
+          ]
+        : [
+            (cloneState.status === 'error' || (cloneState.status === 'done' && hasFailure)) && h('button', {
+              key: 'retry',
+              type: 'button',
+              className: `${CN}__button`,
+              onClick: onRetry,
+            }, t('retry')),
+            h('button', {
+              key: 'close',
+              type: 'button',
+              className: `${CN}__button ${CN}__buttonPrimary`,
+              onClick: onClose,
+            }, t('close')),
+          ].filter(Boolean)
 
       return h(DialogModal, {
         open: true,
@@ -2961,6 +3757,16 @@ window.__ModuleLoader__.load({
         cloneState.status === 'loading' && h('p', { className: `${CN}__status`, role: 'status' }, t('prStartLoading')),
         cloneState.status === 'opening-workspace' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneOpeningWorkspace')),
         cloneState.status === 'starting-agent' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneStartingAgent')),
+        isConfirmPrompt && h('div', { className: `${CN}__promptPreview` },
+          h('p', { className: `${CN}__hint` }, t('promptPreviewHint')),
+          h('textarea', {
+            className: `${CN}__promptTextarea`,
+            rows: 10,
+            value: promptDraft,
+            'aria-label': t('promptSettingsTemplateLabel'),
+            onChange: event => onPromptDraftChange?.(event.target.value),
+          }),
+        ),
         cloneState.status === 'empty' && h('div', { className: `${CN}__cloneEmpty`, role: 'alert' },
           h('p', { className: `${CN}__warning` }, t('repoCloneNotFound')),
           externalLink && h('a', {
@@ -3099,7 +3905,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function PullRequestWorkbench({ t, rpc, workspaces, uiWorkspace, sessionRemote, account, accountTools }) {
+    function PullRequestWorkbench({ t, rpc, workspaces, uiWorkspace, sessionRemote, autoPrompt, account, accountTools }) {
       const [organizationId, setOrganizationId] = React.useState('')
       const [repositoryId, setRepositoryId] = React.useState('all')
       const [prState, setPrState] = React.useState('all')
@@ -3315,6 +4121,84 @@ window.__ModuleLoader__.load({
         }
       }, [hasMore, loading, loadingMore, loadMoreError, loadMore])
 
+      const finalizePrWorkspaceAndPrompt = React.useCallback(async ({
+        controller, pr, baseDir, results, workspaceId, sendPrompt, promptText,
+      }) => {
+        setCloneState({
+          status: 'opening-workspace',
+          pr,
+          baseDir,
+          results,
+          workspaceId,
+          promptDraft: promptText,
+          error: '',
+        })
+        try {
+          if (workspaceId) {
+            await uiWorkspace.openWorkspace(workspaceId)
+          }
+          if (controller.signal.aborted) return
+          if (sendPrompt && workspaceId) {
+            if (!canLaunchSkillSession) {
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              setCloneState({
+                status: 'done',
+                pr,
+                baseDir,
+                results,
+                error: t('sessionUnavailable'),
+              })
+              return
+            }
+            setCloneState({
+              status: 'starting-agent',
+              pr,
+              baseDir,
+              results,
+              error: '',
+            })
+            try {
+              await launchTaskSkillSession(sessionRemote, uiWorkspace, {
+                workspaceId,
+                prompt: promptText,
+              })
+            } catch (skillError) {
+              if (controller.signal.aborted) return
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              const skillMsg = skillError instanceof Error ? skillError.message : String(skillError || '')
+              setCloneState({
+                status: 'done',
+                pr,
+                baseDir,
+                results,
+                error: `${t('skillKickoffError')} ${skillMsg}`.trim(),
+              })
+              return
+            }
+          }
+          if (controller.signal.aborted) return
+          if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+          setCloneState({
+            status: 'idle',
+            pr: null,
+            baseDir: '',
+            results: [],
+            error: '',
+          })
+        } catch (workspaceError) {
+          if (controller.signal.aborted) return
+          if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+          const detailMsg = workspaceError instanceof Error ? workspaceError.message : String(workspaceError || '')
+          setCloneState({
+            status: 'done',
+            pr,
+            baseDir,
+            results,
+            error: `${t('cloneWorkspaceError')} ${detailMsg}`.trim(),
+          })
+        }
+      }, [canLaunchSkillSession, sessionRemote, uiWorkspace, t])
+
       const startHandlePr = React.useCallback((pr) => {
         if (!canLoad || !pr?.id) return
         const orgId = pr.organizationId || data?.selectedOrganizationId || selectedOrganizationId
@@ -3344,11 +4228,15 @@ window.__ModuleLoader__.load({
           organizationId: orgId,
           pullRequestId: pr.id,
         }, controller.signal).catch(() => null)
-        void callRpc(rpc, 'cloneRepo', {
-          accountId: account.id,
-          organizationId: orgId,
-          repositoryId: repoId,
-        }, controller.signal).then(async (result) => {
+        void (async () => {
+          const detail = await detailPromise
+          return callRpc(rpc, 'cloneRepo', {
+            accountId: account.id,
+            organizationId: orgId,
+            repositoryId: repoId,
+            branch: detail?.sourceBranch || pr.sourceBranch || '',
+          }, controller.signal)
+        })().then(async (result) => {
           if (controller.signal.aborted) return
           const results = Array.isArray(result?.results) ? result.results : []
           if (result?.empty || results.length === 0) {
@@ -3394,51 +4282,40 @@ window.__ModuleLoader__.load({
                 }
               }
               if (controller.signal.aborted) return
-              if (primaryWorkspace?.workspaceId) {
-                await uiWorkspace.openWorkspace(primaryWorkspace.workspaceId)
-              }
-              if (controller.signal.aborted) return
-              if (primaryWorkspace?.workspaceId && canLaunchSkillSession) {
-                setCloneState({
-                  status: 'starting-agent',
-                  pr,
-                  baseDir: result?.baseDir || '',
-                  results,
-                  error: '',
-                })
+              const promptConfig = normalizeAutoPromptConfig(autoPrompt)
+              const shouldAutoPrompt = Boolean(primaryWorkspace?.workspaceId && promptConfig.enabled)
+              let promptText = ''
+              if (shouldAutoPrompt) {
                 const detail = await detailPromise
                 if (controller.signal.aborted) return
-                try {
-                  await launchTaskSkillSession(sessionRemote, {
-                    workspaceId: primaryWorkspace.workspaceId,
-                    prompt: buildPrSkillPrompt({
-                      platform: account.platform,
-                      pr,
-                      detail,
-                    }),
-                  })
-                } catch (skillError) {
-                  if (controller.signal.aborted) return
+                promptText = buildPrSkillPrompt({
+                  platform: account.platform,
+                  pr,
+                  detail,
+                  autoPrompt: promptConfig,
+                })
+                if (promptConfig.confirmBeforeSend && canLaunchSkillSession) {
                   if (cloneControllerRef.current === controller) cloneControllerRef.current = null
-                  const skillMsg = skillError instanceof Error ? skillError.message : String(skillError || '')
                   setCloneState({
-                    status: 'done',
+                    status: 'confirm-prompt',
                     pr,
                     baseDir: result?.baseDir || '',
                     results,
-                    error: `${t('skillKickoffError')} ${skillMsg}`.trim(),
+                    workspaceId: primaryWorkspace.workspaceId,
+                    promptDraft: promptText,
+                    error: '',
                   })
                   return
                 }
               }
-              if (controller.signal.aborted) return
-              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
-              setCloneState({
-                status: 'idle',
-                pr: null,
-                baseDir: '',
-                results: [],
-                error: '',
+              await finalizePrWorkspaceAndPrompt({
+                controller,
+                pr,
+                baseDir: result?.baseDir || '',
+                results,
+                workspaceId: primaryWorkspace?.workspaceId || '',
+                sendPrompt: shouldAutoPrompt && Boolean(promptText.trim()),
+                promptText,
               })
               return
             } catch (workspaceError) {
@@ -3478,7 +4355,45 @@ window.__ModuleLoader__.load({
             error: message,
           })
         })
-      }, [canLoad, canLaunchSkillSession, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, uiWorkspace, sessionRemote, account.id, account.platform, t])
+      }, [canLoad, canLaunchSkillSession, autoPrompt, finalizePrWorkspaceAndPrompt, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, uiWorkspace, account.id, account.platform, t])
+
+      const confirmSendPrPrompt = React.useCallback(() => {
+        if (cloneState.status !== 'confirm-prompt' || !cloneState.workspaceId) return
+        cloneControllerRef.current?.abort()
+        const controller = new AbortController()
+        cloneControllerRef.current = controller
+        void finalizePrWorkspaceAndPrompt({
+          controller,
+          pr: cloneState.pr,
+          baseDir: cloneState.baseDir || '',
+          results: cloneState.results || [],
+          workspaceId: cloneState.workspaceId,
+          sendPrompt: Boolean(String(cloneState.promptDraft || '').trim()),
+          promptText: String(cloneState.promptDraft || '').trim(),
+        })
+      }, [cloneState, finalizePrWorkspaceAndPrompt])
+
+      const skipSendPrPrompt = React.useCallback(() => {
+        if (cloneState.status !== 'confirm-prompt' || !cloneState.workspaceId) return
+        cloneControllerRef.current?.abort()
+        const controller = new AbortController()
+        cloneControllerRef.current = controller
+        void finalizePrWorkspaceAndPrompt({
+          controller,
+          pr: cloneState.pr,
+          baseDir: cloneState.baseDir || '',
+          results: cloneState.results || [],
+          workspaceId: cloneState.workspaceId,
+          sendPrompt: false,
+          promptText: '',
+        })
+      }, [cloneState, finalizePrWorkspaceAndPrompt])
+
+      const updatePrPromptDraft = React.useCallback((nextText) => {
+        setCloneState(previous => (previous.status === 'confirm-prompt'
+          ? { ...previous, promptDraft: nextText }
+          : previous))
+      }, [])
 
       const closeCloneModal = React.useCallback(() => {
         cloneControllerRef.current?.abort()
@@ -3664,6 +4579,9 @@ window.__ModuleLoader__.load({
         cloneState,
         onClose: closeCloneModal,
         onRetry: () => startHandlePr(cloneState.pr),
+        onPromptDraftChange: updatePrPromptDraft,
+        onConfirmSend: confirmSendPrPrompt,
+        onSkipSend: skipSendPrPrompt,
       }))
     }
 
@@ -3768,13 +4686,167 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function PromptSettingsModal({ t, open, initialConfig, canWrite, onClose, onSave }) {
+      const normalized = normalizeAutoPromptConfig(initialConfig)
+      const [enabled, setEnabled] = React.useState(normalized.enabled)
+      const [confirmBeforeSend, setConfirmBeforeSend] = React.useState(normalized.confirmBeforeSend)
+      const [activeTab, setActiveTab] = React.useState('taskStart')
+      const [taskStart, setTaskStart] = React.useState(normalized.taskStart || DEFAULT_TASK_START_TEMPLATE)
+      const [taskContinue, setTaskContinue] = React.useState(normalized.taskContinue || DEFAULT_TASK_CONTINUE_TEMPLATE)
+      const [prHandle, setPrHandle] = React.useState(normalized.prHandle || DEFAULT_PR_HANDLE_TEMPLATE)
+      const [saving, setSaving] = React.useState(false)
+      const [saveError, setSaveError] = React.useState('')
+
+      if (!open) return null
+
+      const tabs = [
+        { id: 'taskStart', label: t('promptSettingsTabTaskStart'), defaultValue: DEFAULT_TASK_START_TEMPLATE, vars: TASK_PROMPT_VARS },
+        { id: 'taskContinue', label: t('promptSettingsTabTaskContinue'), defaultValue: DEFAULT_TASK_CONTINUE_TEMPLATE, vars: TASK_PROMPT_VARS },
+        { id: 'prHandle', label: t('promptSettingsTabPrHandle'), defaultValue: DEFAULT_PR_HANDLE_TEMPLATE, vars: PR_PROMPT_VARS },
+      ]
+      const currentTab = tabs.find(item => item.id === activeTab) || tabs[0]
+      const currentValue = activeTab === 'taskContinue'
+        ? taskContinue
+        : activeTab === 'prHandle'
+          ? prHandle
+          : taskStart
+      const setCurrentValue = (next) => {
+        if (activeTab === 'taskContinue') setTaskContinue(next)
+        else if (activeTab === 'prHandle') setPrHandle(next)
+        else setTaskStart(next)
+      }
+      const insertVar = (varName) => {
+        const token = `{{${varName}}}`
+        setCurrentValue(currentValue ? `${currentValue}${currentValue.endsWith('\n') || currentValue.endsWith(' ') ? '' : ' '}${token}` : token)
+      }
+      const resetCurrent = () => {
+        setCurrentValue(currentTab.defaultValue)
+      }
+      const handleSave = () => {
+        if (saving || !canWrite) return
+        setSaving(true)
+        setSaveError('')
+        const nextConfig = {
+          enabled: Boolean(enabled),
+          confirmBeforeSend: Boolean(confirmBeforeSend),
+          taskStart: taskStart.trim() === DEFAULT_TASK_START_TEMPLATE.trim() ? '' : taskStart,
+          taskContinue: taskContinue.trim() === DEFAULT_TASK_CONTINUE_TEMPLATE.trim() ? '' : taskContinue,
+          prHandle: prHandle.trim() === DEFAULT_PR_HANDLE_TEMPLATE.trim() ? '' : prHandle,
+        }
+        void Promise.resolve(onSave(nextConfig)).then((saved) => {
+          if (saved) {
+            onClose()
+          } else {
+            setSaveError(t('promptSettingsSaveError'))
+          }
+        }).catch(() => {
+          setSaveError(t('promptSettingsSaveError'))
+        }).finally(() => {
+          setSaving(false)
+        })
+      }
+
+      const footer = [
+        h('button', {
+          key: 'reset',
+          type: 'button',
+          className: `${CN}__button`,
+          'data-action': 'reset-prompt-template',
+          disabled: saving || !canWrite,
+          onClick: resetCurrent,
+        }, t('promptSettingsReset')),
+        h('button', {
+          key: 'cancel',
+          type: 'button',
+          className: `${CN}__button`,
+          disabled: saving,
+          onClick: onClose,
+        }, t('cancel')),
+        h('button', {
+          key: 'save',
+          type: 'button',
+          className: `${CN}__button ${CN}__buttonPrimary`,
+          'data-action': 'save-prompt-settings',
+          disabled: saving || !canWrite,
+          onClick: handleSave,
+        }, t('promptSettingsSave')),
+      ]
+
+      return h(DialogModal, {
+        open: true,
+        className: `${CN}__promptModal`,
+        title: t('promptSettingsTitle'),
+        closeLabel: t('close'),
+        onClose: saving ? () => {} : onClose,
+        footer,
+      },
+      h('div', { className: `${CN}__promptSettingsBody` },
+        !canWrite && h('p', { className: `${CN}__warning`, role: 'note' }, t('promptSettingsReadonly')),
+        saveError && h('p', { className: `${CN}__error`, role: 'alert' }, saveError),
+        h('div', { className: `${CN}__promptToggleGroup` },
+          h('label', { className: `${CN}__checkboxRow` },
+            h('input', {
+              type: 'checkbox',
+              checked: enabled,
+              disabled: saving || !canWrite,
+              onChange: event => setEnabled(Boolean(event.target.checked)),
+            }),
+            h('span', null, t('promptSettingsEnabled')),
+          ),
+          h('label', { className: `${CN}__checkboxRow` },
+            h('input', {
+              type: 'checkbox',
+              checked: confirmBeforeSend,
+              disabled: saving || !canWrite || !enabled,
+              onChange: event => setConfirmBeforeSend(Boolean(event.target.checked)),
+            }),
+            h('span', null, t('promptSettingsConfirm')),
+          ),
+        ),
+        h('div', { className: `${CN}__promptTabs`, role: 'tablist', 'aria-label': t('promptSettingsTitle') },
+          tabs.map(tab => h('button', {
+            key: tab.id,
+            type: 'button',
+            role: 'tab',
+            'aria-selected': activeTab === tab.id,
+            'data-prompt-tab': tab.id,
+            className: `${CN}__promptTab${activeTab === tab.id ? ' is-active' : ''}`,
+            onClick: () => setActiveTab(tab.id),
+          }, tab.label)),
+        ),
+        h('div', { className: `${CN}__promptEditorWrap` },
+          h('label', { className: `${CN}__promptEditorLabel` }, t('promptSettingsTemplateLabel')),
+          h('textarea', {
+            className: `${CN}__promptTextarea`,
+            rows: 10,
+            value: currentValue,
+            disabled: saving || !canWrite || !enabled,
+            placeholder: t('promptSettingsTemplatePlaceholder'),
+            'aria-label': `${currentTab.label} ${t('promptSettingsTemplateLabel')}`,
+            onChange: event => setCurrentValue(event.target.value),
+          }),
+          h('div', { className: `${CN}__promptVarsWrap` },
+            h('span', { className: `${CN}__hint` }, t('promptSettingsVarsHint')),
+            h('div', { className: `${CN}__promptVars` }, currentTab.vars.map(varName => h('button', {
+              key: varName,
+              type: 'button',
+              className: `${CN}__promptVarChip`,
+              disabled: saving || !canWrite || !enabled,
+              onClick: () => insertVar(varName),
+            }, `{{${varName}}}`))),
+          ),
+        ),
+      ))
+    }
+
     function GitWorkbenchPage({ t, form, credentials, rpc, workspaces, uiWorkspace, sessionRemote }) {
       const subscribe = React.useCallback(listener => form.subscribe(listener), [form])
       const getSnapshot = React.useCallback(() => form.getSnapshot(), [form])
       const snapshot = React.useSyncExternalStore(subscribe, getSnapshot)
       const accounts = snapshot.value?.accounts ?? []
+      const autoPrompt = normalizeAutoPromptConfig(snapshot.value?.autoPrompt)
       const selected = accounts.find(account => account.id === snapshot.value?.selectedAccountId) ?? accounts[0]
-      // modal: { kind: 'closed' | 'add' | 'list' | 'edit', accountId?: string, returnToList?: boolean }
+      // modal: { kind: 'closed' | 'add' | 'list' | 'edit' | 'prompts', accountId?: string, returnToList?: boolean }
       const [modal, setModal] = React.useState({ kind: 'closed', accountId: '', returnToList: false })
       const [deletingId, setDeletingId] = React.useState('')
       const [platform, setPlatform] = React.useState('github')
@@ -3813,6 +4885,18 @@ window.__ModuleLoader__.load({
         setDeletingId('')
         resetFields()
         setModal({ kind: 'list', accountId: '', returnToList: false })
+      }
+      const openPromptSettingsModal = () => {
+        setError('')
+        setDeletingId('')
+        setModal({ kind: 'prompts', accountId: '', returnToList: false })
+      }
+      const saveAutoPromptConfig = async (nextConfig) => {
+        if (typeof form.set === 'function') {
+          return Boolean(await form.set('autoPrompt', nextConfig))
+        }
+        const latest = form.getSnapshot()
+        return Boolean(await form.mutate([{ op: 'set', path: ['autoPrompt'], value: nextConfig }], latest.revision))
       }
       const openEditAccount = (account) => {
         if (!account) return
@@ -4009,6 +5093,13 @@ window.__ModuleLoader__.load({
           onClick: openListModal,
           'aria-label': t('manageAccounts'),
         }, h(EditIcon), t('manageAccounts')),
+        h('button', {
+          type: 'button', className: `${CN}__button`,
+          disabled: busy || selectionBusy,
+          onClick: openPromptSettingsModal,
+          'aria-label': t('promptSettings'),
+          'data-action': 'open-prompt-settings',
+        }, h(MessageIcon), t('promptSettings')),
       )
 
       const header = h('header', { className: `${CN}__header` },
@@ -4017,7 +5108,8 @@ window.__ModuleLoader__.load({
         ),
       )
 
-      const isModalOpen = modal.kind !== 'closed'
+      const isPromptModalOpen = modal.kind === 'prompts'
+      const isAccountModalOpen = modal.kind !== 'closed' && !isPromptModalOpen
       const modalTitle = modal.kind === 'add'
         ? t('formTitle')
         : modal.kind === 'edit'
@@ -4054,7 +5146,7 @@ window.__ModuleLoader__.load({
           snapshot.status === 'unavailable' && h('p', { className: `${CN}__status`, role: 'alert' }, t('unavailable')),
           snapshot.status === 'ready' && !snapshot.writable
             && h('p', { className: `${CN}__status`, role: 'note' }, t('readonly')),
-          error && !isModalOpen && h('p', { className: `${CN}__error`, role: 'alert' }, t(error)),
+          error && !isAccountModalOpen && !isPromptModalOpen && h('p', { className: `${CN}__error`, role: 'alert' }, t(error)),
           snapshot.status === 'ready' && accounts.length === 0 && h('div', { className: `${CN}__empty` },
             h('div', { className: `${CN}__emptyIcon` }, h(BranchIcon, { size: 30 })),
             h('h2', null, t('emptyTitle')),
@@ -4069,11 +5161,11 @@ window.__ModuleLoader__.load({
           snapshot.status === 'ready' && selected && (viewMode === 'repos'
             ? h(RepoWorkbench, { key: `repos:${selected.id}`, t, rpc, workspaces, uiWorkspace, account: selected, accountTools })
             : viewMode === 'prs'
-              ? h(PullRequestWorkbench, { key: `prs:${selected.id}`, t, rpc, workspaces, uiWorkspace, sessionRemote, account: selected, accountTools })
-              : h(IssueWorkbench, { key: selected.id, t, rpc, workspaces, uiWorkspace, sessionRemote, account: selected, accountTools })),
+              ? h(PullRequestWorkbench, { key: `prs:${selected.id}`, t, rpc, workspaces, uiWorkspace, sessionRemote, autoPrompt, account: selected, accountTools })
+              : h(IssueWorkbench, { key: selected.id, t, rpc, workspaces, uiWorkspace, sessionRemote, autoPrompt, account: selected, accountTools })),
         ),
         h(DialogModal, {
-          open: isModalOpen,
+          open: isAccountModalOpen,
           title: modalTitle,
           closeLabel: t('close'),
           onClose: closeModal,
@@ -4107,6 +5199,14 @@ window.__ModuleLoader__.load({
               setToken,
               onSubmit: submitAccountForm,
             })),
+        isPromptModalOpen && h(PromptSettingsModal, {
+          t,
+          open: true,
+          initialConfig: autoPrompt,
+          canWrite,
+          onClose: closeModal,
+          onSave: saveAutoPromptConfig,
+        }),
       )
     }
 
@@ -4282,7 +5382,26 @@ window.__ModuleLoader__.load({
 .${CN}__confirmText strong{color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;font-weight:500;overflow-wrap:anywhere}
 .${CN}__confirmText p{margin:2px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .${CN}__formActions{display:flex;justify-content:flex-end;gap:8px}
-.${CN}__selectTrigger:focus-visible,.${CN}__selectFallback:focus-visible,.${CN}__searchInput:focus-visible,.${CN}__field input:focus-visible,.${CN}__issueItem:focus-visible,.${CN}__taskActionBtn:focus-visible,.${CN}__button:focus-visible,.${CN}__iconButton:focus-visible,.${CN}__openLink:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.${CN}__promptModal{width:min(640px,100%)}
+.${CN}__promptSettingsBody,.${CN}__promptPreview{display:flex;flex-direction:column;gap:12px}
+.${CN}__promptToggleGroup{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:10px;border:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3));background:var(--dsw-alias-bg-layer-1)}
+.${CN}__checkboxRow{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);cursor:pointer;user-select:none}
+.${CN}__checkboxRow input{margin:0;cursor:pointer}
+.${CN}__promptTabs{display:flex;gap:6px;border-bottom:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3));padding-bottom:8px}
+.${CN}__promptTab{box-sizing:border-box;height:30px;padding:0 12px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;font-weight:500;cursor:pointer;transition:background-color .15s ease,border-color .15s ease,color .15s ease}
+.${CN}__promptTab:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.${CN}__promptTab.is-active{border-color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary-foreground)}
+.${CN}__promptEditorWrap{display:flex;flex-direction:column;gap:8px}
+.${CN}__promptEditorLabel{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
+.${CN}__promptTextarea{box-sizing:border-box;width:100%;min-height:180px;padding:10px 12px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.55;resize:vertical}
+.${CN}__promptTextarea:focus{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
+.${CN}__promptTextarea:disabled{opacity:.6;cursor:not-allowed}
+.${CN}__promptVarsWrap{display:flex;flex-direction:column;gap:6px}
+.${CN}__promptVars{display:flex;flex-wrap:wrap;gap:6px}
+.${CN}__promptVarChip{box-sizing:border-box;height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:6px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;cursor:pointer}
+.${CN}__promptVarChip:hover:not(:disabled){border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-interactive-bg-hover)}
+.${CN}__promptVarChip:disabled{opacity:.5;cursor:not-allowed}
+.${CN}__selectTrigger:focus-visible,.${CN}__selectFallback:focus-visible,.${CN}__searchInput:focus-visible,.${CN}__field input:focus-visible,.${CN}__issueItem:focus-visible,.${CN}__taskActionBtn:focus-visible,.${CN}__button:focus-visible,.${CN}__iconButton:focus-visible,.${CN}__openLink:focus-visible,.${CN}__promptTab:focus-visible,.${CN}__promptVarChip:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 @media(max-width:860px){.${CN}__page{overflow:auto}.${CN}__content{padding:20px 16px 32px;flex:none}.${CN}__split{grid-template-columns:1fr;flex:none}.${CN}__listPane{max-height:420px}.${CN}__detailPane{min-height:320px}.${CN}__accountTools{width:100%}.${CN}__accountSelect{flex:1;max-width:none}}
 @media(pointer:coarse){.${CN}__field input{font-size:16px}}
 `

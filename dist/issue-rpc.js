@@ -364,11 +364,13 @@ export function registerIssueRpc(ctx, config, apis = null, cloneService = create
             results: [],
           })
         }
+        const branch = optionalString(payload.branch, 'branch', 300)
         return ok(await cloneService.cloneRepositories({
           repositories: [repository],
           username: repoData?.user?.username || account.username,
           token,
           platform: account.platform,
+          branch,
           signal,
         }))
       }

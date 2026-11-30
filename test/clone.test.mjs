@@ -220,3 +220,98 @@ test('cloneRepositories supplies askpass credentials for GitHub HTTPS repos and 
     await rm(tempRoot, { recursive: true, force: true })
   }
 })
+
+test('cloneRepositories checks out the requested branch for fresh clones and existing repos', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-branch-'))
+  const baseDir = path.join(tempRoot, 'project')
+  const existingDir = path.join(baseDir, 'repo-existing')
+  await mkdir(existingDir, { recursive: true })
+
+  const checkouts = []
+  const execFile = async (_cmd, args) => {
+    if (args[0] === '-C') {
+      const sub = args[2]
+      if (sub === 'rev-parse') {
+        if (args[1] === existingDir) return { stdout: 'true\n', stderr: '' }
+        throw new Error('not a git repo')
+      }
+      if (sub === 'remote') {
+        return { stdout: 'https://github.com/octocat/repo-existing.git\n', stderr: '' }
+      }
+      if (sub === 'fetch') return { stdout: '', stderr: '' }
+      if (sub === 'checkout') {
+        checkouts.push(args.slice(3))
+        return { stdout: '', stderr: '' }
+      }
+    }
+    if (args.includes('clone')) return { stdout: '', stderr: '' }
+    throw new Error(`Unexpected git call: ${args.join(' ')}`)
+  }
+
+  try {
+    const service = createCloneService({ execFile, baseDir })
+    const result = await service.cloneRepositories({
+      platform: 'github',
+      branch: 'feat/prs',
+      repositories: [
+        {
+          name: 'repo-existing',
+          path: 'repo-existing',
+          httpUrl: 'https://github.com/octocat/repo-existing.git',
+        },
+        {
+          name: 'repo-new',
+          path: 'repo-new',
+          httpUrl: 'https://github.com/octocat/repo-new.git',
+          branch: 'feat/repo-new',
+        },
+      ],
+    })
+
+    assert.equal(result.results[0].status, 'exists')
+    assert.equal(result.results[0].branch, 'feat/prs')
+    assert.equal(result.results[0].branchCheckedOut, true)
+    assert.equal(result.results[0].error, '')
+    assert.equal(result.results[1].status, 'cloned')
+    assert.equal(result.results[1].branch, 'feat/repo-new')
+    assert.equal(result.results[1].branchCheckedOut, true)
+    assert.deepEqual(checkouts, [
+      ['feat/prs'],
+      ['feat/repo-new'],
+    ])
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('cloneRepositories ignores unsafe branch names', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-badbranch-'))
+  const baseDir = path.join(tempRoot, 'project')
+  const calls = []
+  const execFile = async (_cmd, args) => {
+    calls.push(args)
+    if (args.includes('clone')) return { stdout: '', stderr: '' }
+    throw new Error(`Unexpected git call: ${args.join(' ')}`)
+  }
+
+  try {
+    const service = createCloneService({ execFile, baseDir })
+    const result = await service.cloneRepositories({
+      branch: '---upload-pack=evil',
+      repositories: [
+        {
+          name: 'repo-one',
+          path: 'repo-one',
+          httpUrl: 'https://github.com/octocat/repo-one.git',
+        },
+      ],
+    })
+
+    assert.equal(result.results[0].status, 'cloned')
+    assert.equal(result.results[0].branch, '')
+    assert.equal(result.results[0].branchCheckedOut, false)
+    assert.equal(calls.some(args => args.includes('checkout') || args.includes('fetch')), false)
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})

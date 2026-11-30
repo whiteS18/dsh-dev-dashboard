@@ -7,6 +7,8 @@ const MAX_ISSUE_PAGES = 50
 const MAX_PR_REPOS_SCAN = 30
 const MAX_PR_PAGES = 20
 const PR_CONCURRENCY = 6
+const NETWORK_RETRY_COUNT = 2
+const NETWORK_RETRY_DELAY_MS = 300
 const SCOPES = new Set(['all', 'assigned', 'participant'])
 const PR_STATES = new Set(['all', 'open', 'merged', 'closed'])
 const REPO_SEGMENT = /^[A-Za-z0-9._-]+$/
@@ -623,6 +625,25 @@ function deriveOrganizations(repos, user) {
   return list
 }
 
+function backoff(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal?.reason ?? new Error('aborted'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    if (signal?.aborted) {
+      clearTimeout(timer)
+      reject(signal.reason ?? new Error('aborted'))
+      return
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 export function createGitHubApi({ fetch = globalThis.fetch, baseUrl = BASE_URL } = {}) {
   const root = String(baseUrl || BASE_URL).replace(/\/+$/, '')
 
@@ -631,20 +652,26 @@ export function createGitHubApi({ fetch = globalThis.fetch, baseUrl = BASE_URL }
       throw new GitHubError('network-error', '当前运行环境不支持网络请求。')
     }
     let response
-    try {
-      response = await fetch(`${root}${path}`, {
-        method: 'GET',
-        headers: {
-          authorization: `Bearer ${token}`,
-          accept: 'application/vnd.github+json',
-          'x-github-api-version': '2022-11-28',
-          'user-agent': 'dsh-dev-dashboard',
-        },
-        signal,
-      })
-    } catch (error) {
-      if (error?.name === 'AbortError' || error?.name === 'TimeoutError' || signal?.aborted) throw error
-      throw new GitHubError('network-error', '无法连接 GitHub，请检查网络后重试。')
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        response = await fetch(`${root}${path}`, {
+          method: 'GET',
+          headers: {
+            authorization: `Bearer ${token}`,
+            accept: 'application/vnd.github+json',
+            'x-github-api-version': '2022-11-28',
+            'user-agent': 'dsh-dev-dashboard',
+          },
+          signal,
+        })
+        break
+      } catch (error) {
+        if (error?.name === 'AbortError' || error?.name === 'TimeoutError' || signal?.aborted) throw error
+        if (attempt >= NETWORK_RETRY_COUNT) {
+          throw new GitHubError('network-error', '无法连接 GitHub，请检查网络后重试。')
+        }
+        await backoff(NETWORK_RETRY_DELAY_MS * (attempt + 1), signal)
+      }
     }
     if (!response.ok) throw httpError(response.status, response)
     const text = await response.text()
@@ -780,7 +807,7 @@ export function createGitHubApi({ fetch = globalThis.fetch, baseUrl = BASE_URL }
             if (
               repoList.length > 1
               && error instanceof GitHubError
-              && (error.code === 'not-found' || error.code === 'permission-denied')
+              && (error.code === 'not-found' || error.code === 'permission-denied' || error.code === 'network-error')
             ) {
               break
             }
@@ -1045,7 +1072,7 @@ export function createGitHubApi({ fetch = globalThis.fetch, baseUrl = BASE_URL }
             if (
               repoList.length > 1
               && error instanceof GitHubError
-              && (error.code === 'not-found' || error.code === 'permission-denied')
+              && (error.code === 'not-found' || error.code === 'permission-denied' || error.code === 'network-error')
             ) {
               break
             }
@@ -1369,7 +1396,7 @@ export function createGitHubApi({ fetch = globalThis.fetch, baseUrl = BASE_URL }
           } catch (error) {
             if (
               error instanceof GitHubError
-              && (error.code === 'not-found' || error.code === 'permission-denied' || error.details?.status === 410)
+              && (error.code === 'not-found' || error.code === 'permission-denied' || error.code === 'network-error' || error.details?.status === 410)
             ) {
               return []
             }

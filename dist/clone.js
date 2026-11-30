@@ -73,6 +73,15 @@ function normalizeCloneIdentity(rawUrl) {
   }
 }
 
+function sanitizeBranch(value) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  if (!trimmed || trimmed === '.' || trimmed === '..') return ''
+  if (trimmed.startsWith('-') || trimmed.startsWith('/') || trimmed.endsWith('/') || trimmed.endsWith('.')) return ''
+  if (/[\x00-\x20\x7f ~^:?*[\]\\]/.test(trimmed) || trimmed.includes('..') || trimmed.includes('@{')) return ''
+  return trimmed
+}
+
 function redactSecret(text, token) {
   const raw = String(text || '').trim()
   if (!raw) return ''
@@ -176,13 +185,33 @@ export function createCloneService({
     await runGit(['clone', '--', cloneUrl, targetDir], { signal, env })
   }
 
-  async function cloneRepositories({ repositories = [], username = '', token = '', platform = '', signal } = {}) {
+  async function checkoutBranch(targetDir, branch, signal) {
+    try {
+      await runGit(['-C', targetDir, 'fetch', 'origin'], { signal })
+    } catch {
+      // Fetch failure is non-fatal: the clone already has remote refs.
+    }
+    try {
+      await runGit(['-C', targetDir, 'checkout', branch], { signal })
+      return { checkedOut: true, error: '' }
+    } catch (checkoutError) {
+      try {
+        await runGit(['-C', targetDir, 'checkout', '-b', branch, '--track', `origin/${branch}`], { signal })
+        return { checkedOut: true, error: '' }
+      } catch {
+        return { checkedOut: false, error: formatGitError(checkoutError, '') }
+      }
+    }
+  }
+
+  async function cloneRepositories({ repositories = [], username = '', token = '', platform = '', branch = '', signal } = {}) {
     if (!Array.isArray(repositories) || repositories.length === 0) {
       return { baseDir: resolvedBaseDir, empty: true, results: [] }
     }
 
     await fs.mkdir(resolvedBaseDir, { recursive: true })
     const results = []
+    const cleanBranch = sanitizeBranch(branch)
 
     for (const repo of repositories) {
       signal?.throwIfAborted()
@@ -212,6 +241,7 @@ export function createCloneService({
         })
         continue
       }
+      const repoBranch = sanitizeBranch(repo?.branch) || cleanBranch
 
       const httpUrl = isSafeCloneUrl(repo?.httpUrl) ? repo.httpUrl.trim() : ''
       const sshUrl = isSafeCloneUrl(repo?.sshUrl) ? repo.sshUrl.trim() : ''
@@ -230,13 +260,18 @@ export function createCloneService({
 
       const existing = await inspectExistingTarget(targetDir, [httpUrl, sshUrl], signal)
       if (existing.state === 'exists') {
+        const branchResult = repoBranch
+          ? await checkoutBranch(targetDir, repoBranch, signal)
+          : { checkedOut: false, error: '' }
         results.push({
           name: displayName,
           path: dirName,
           targetDir,
           cloneUrl: primaryUrl,
           status: 'exists',
-          error: '',
+          branch: repoBranch,
+          branchCheckedOut: branchResult.checkedOut,
+          error: branchResult.error,
         })
         continue
       }
@@ -254,13 +289,18 @@ export function createCloneService({
 
       try {
         await cloneSingleUrl(primaryUrl, targetDir, username, token, platform, signal)
+        const branchResult = repoBranch
+          ? await checkoutBranch(targetDir, repoBranch, signal)
+          : { checkedOut: false, error: '' }
         results.push({
           name: displayName,
           path: dirName,
           targetDir,
           cloneUrl: primaryUrl,
           status: 'cloned',
-          error: '',
+          branch: repoBranch,
+          branchCheckedOut: branchResult.checkedOut,
+          error: branchResult.error,
         })
       } catch (primaryError) {
         if (signal?.aborted || primaryError?.name === 'AbortError') throw primaryError
@@ -269,13 +309,18 @@ export function createCloneService({
           if (afterFail.state === 'missing' || afterFail.state === 'empty-dir') {
             try {
               await cloneSingleUrl(sshUrl, targetDir, username, token, platform, signal)
+              const branchResult = repoBranch
+                ? await checkoutBranch(targetDir, repoBranch, signal)
+                : { checkedOut: false, error: '' }
               results.push({
                 name: displayName,
                 path: dirName,
                 targetDir,
                 cloneUrl: sshUrl,
                 status: 'cloned',
-                error: '',
+                branch: repoBranch,
+                branchCheckedOut: branchResult.checkedOut,
+                error: branchResult.error,
               })
               continue
             } catch (sshError) {

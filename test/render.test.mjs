@@ -34,7 +34,7 @@ const zhDict = {
   participants: '参与人', creator: '创建人', updatedAt: '更新时间', createdAt: '创建时间',
   labels: '标签', otherFields: '其他字段', openInCodeup: '在云效中打开', openInGitHub: '在 GitHub 中打开',
   relationAssigned: '负责人', relationParticipant: '参与人',
-  actionStart: '开始', actionContinue: '继续',
+  actionStart: '开始', actionContinue: '继续', actionHandle: '处理',
   cloneModalTitleStart: '开始任务', cloneModalTitleContinue: '继续任务',
   cloneLoading: '正在查询该任务关联的仓库并依次克隆到 ~/project…',
   cloneNoRepos: '该任务没有关联仓库，请先去关联。',
@@ -97,10 +97,28 @@ const zhDict = {
   prMergedAt: '合并时间', prComments: '评论数', prCommits: '提交数',
   prDiffStats: '变更统计', prFilesChanged: '个文件', prDescription: 'PR 描述',
   prTruncated: '结果可能不完整：仓库或 PR 数量较多，仅展示最近更新的部分结果。请选择单个仓库查看完整列表。',
-  prStartModalTitle: '开始处理 PR',
+  prStartModalTitle: '处理 PR',
   prStartLoading: '正在克隆该 PR 对应的仓库到 ~/project…',
   cloneStartingAgent: '正在创建对话并启动处理流程…',
-  skillKickoffError: '工作区已开启，但自动启动处理对话失败。',
+  skillKickoffError: '工作区已开启，但自动发送消息失败。',
+  sessionUnavailable: '工作区已开启，但当前环境不支持自动发送消息（remote.session 不可用）。',
+  promptSettings: '消息模板',
+  promptSettingsTitle: '自动发送消息设置',
+  promptSettingsEnabled: '点击开始 / 继续 / 处理时自动新建会话并发送消息',
+  promptSettingsConfirm: '发送前弹出预览，允许编辑后再发送',
+  promptSettingsTabTaskStart: '任务 · 开始',
+  promptSettingsTabTaskContinue: '任务 · 继续',
+  promptSettingsTabPrHandle: 'PR · 处理',
+  promptSettingsTemplateLabel: '消息内容模板',
+  promptSettingsTemplatePlaceholder: '输入自动发送给 AI 的消息模板，留空则使用默认模板…',
+  promptSettingsVarsHint: '点击下方变量可插入到模板中：',
+  promptSettingsReset: '恢复默认',
+  promptSettingsSave: '保存设置',
+  promptSettingsSaveError: '消息模板保存失败，请重试。',
+  promptSettingsReadonly: '当前配置不可写，无法保存消息模板设置。',
+  promptPreviewHint: '工作区已就绪。确认或修改以下消息后，将打开工作区、新建会话并发送给 AI：',
+  promptPreviewSend: '确认发送',
+  promptPreviewSkip: '跳过发送，仅打开工作区',
 }
 
 const source = await readFile(new URL('../dist/client.js', import.meta.url), 'utf8')
@@ -1722,8 +1740,9 @@ test('view mode dropdown includes 查看 PR below 查看任务 and 查看仓库,
 
   const link = rendered.nodes.find(node => node.tag === 'a')
   assert.equal(link?.props.href, 'https://github.com/octocat/demo-app/pull/12')
-  const startBtns = rendered.nodes.filter(node => node.tag === 'button' && node.props['data-action'] === 'start')
-  assert.equal(startBtns.length, 1)
+  const handleBtns = rendered.nodes.filter(node => node.tag === 'button' && node.props['data-action'] === 'handle')
+  assert.equal(handleBtns.length, 1)
+  assert.ok(rendered.text.includes('处理'))
 })
 
 test('clicking Start on an open PR clones its repository, opens workspace, and launches a PR handling session', async () => {
@@ -1988,10 +2007,10 @@ test('clicking Start on an open PR clones its repository, opens workspace, and l
   rerender()
   await new Promise(resolve => setTimeout(resolve, 25))
 
-  // Only the open PR gets a Start button; merged PR does not
+  // Only the open PR gets a Handle button; merged PR does not
   const buttons = collectStartButtons(latestTree)
   assert.equal(buttons.length, 1)
-  assert.equal(buttons[0].props['data-action'], 'start')
+  assert.equal(buttons[0].props['data-action'], 'handle')
 
   buttons[0].props.onClick({ stopPropagation() {} })
   await new Promise(resolve => setTimeout(resolve, 25))
@@ -2013,6 +2032,7 @@ test('clicking Start on an open PR clones its repository, opens workspace, and l
     accountId: 'acc-gh',
     organizationId: 'octocat',
     repositoryId: 'octocat/demo-app',
+    branch: 'feat/prs',
   })
 })
 
@@ -2021,4 +2041,339 @@ test('FilterableSelect option buttons disable flex shrinking inside scrollable f
   assert.ok(optionRuleMatch, 'expected selectOption CSS rule')
   const declarations = optionRuleMatch[1]
   assert.match(declarations, /(?:^|;)flex:none(?:;|$)|(?:^|;)flex-shrink:0(?:;|$)/)
+})
+
+test('renders empty placeholder for Yunxiao empty rich-text JSON and converts rich-text HTML cleanly', () => {
+  const { render, form } = harness()
+  form.snapshot = accountSnapshot()
+
+  const emptyRichIssue = makeIssue({
+    id: 'issue-empty-rich',
+    formatType: 'RICHTEXT',
+    description: '{"htmlValue":" <article class=\\"4ever-article\\"> <p style=\\"text-align:left;text-indent:0;margin-left:0\\"> <span> </span> </p> </article>","jsonMLValue":["root",{},["p",{},["span",{"data-type":"text"},["span",{"data-type":"leaf"},""]]]]}',
+  })
+  const emptyRender = render(pageStates(issueData({ items: [emptyRichIssue], truncated: false }), {
+    selectedIssueId: emptyRichIssue.id,
+    detailItem: emptyRichIssue,
+  }))
+  assert.ok(emptyRender.text.includes('暂无描述。'))
+  assert.equal(emptyRender.text.includes('htmlValue'), false)
+  assert.equal(emptyRender.text.includes('4ever-article'), false)
+
+  const richIssue = makeIssue({
+    id: 'issue-rich-content',
+    formatType: 'RICHTEXT',
+    description: JSON.stringify({
+      htmlValue: '<article class="4ever-article"><h2>排查步骤</h2><p>修复<strong>商贸拓客</strong>报错 <code>500</code></p><ul><li><p><span>检查入参</span></p></li></ul></article>',
+      jsonMLValue: ['root', {}],
+    }),
+  })
+  const richRender = render(pageStates(issueData({ items: [richIssue], truncated: false }), {
+    selectedIssueId: richIssue.id,
+    detailItem: richIssue,
+  }))
+  assert.ok(richRender.text.includes('排查步骤'))
+  assert.ok(richRender.text.includes('商贸拓客'))
+  assert.ok(richRender.text.includes('500'))
+  assert.ok(richRender.text.includes('检查入参'))
+  assert.equal(richRender.text.includes('htmlValue'), false)
+  assert.equal(richRender.text.includes('4ever-article'), false)
+  assert.ok(richRender.nodes.some(node => node.tag === 'h2'))
+  assert.ok(richRender.nodes.some(node => node.tag === 'strong'))
+  assert.ok(richRender.nodes.some(node => node.tag === 'code'))
+  assert.ok(richRender.nodes.some(node => node.tag === 'ul'))
+  assert.equal(richRender.nodes.some(node => Object.hasOwn(node.props, 'dangerouslySetInnerHTML')), false)
+})
+
+test('prompt settings modal lets users edit and save custom templates and toggles', async () => {
+  const savedCalls = []
+  const { render, form } = harness()
+  form.snapshot = {
+    status: 'ready',
+    writable: true,
+    value: {
+      accounts: [{ id: 'acc-1', platform: 'codeup', username: 'tester' }],
+      selectedAccountId: 'acc-1',
+      autoPrompt: {
+        enabled: true,
+        confirmBeforeSend: true,
+        taskStart: '自定义开始：{{serial}} {{title}}',
+        taskContinue: '自定义继续：{{title}}',
+        prHandle: '自定义处理 PR：{{branches}}',
+      },
+    },
+  }
+  form.set = async (key, value) => {
+    savedCalls.push({ key, value })
+    return true
+  }
+
+  const data = issueData()
+  const modalChanges = []
+  const closedRender = render(pageStates(data, { setModal: next => modalChanges.push(next) }))
+  const openBtn = closedRender.nodes.find(node => node.tag === 'button' && node.props['data-action'] === 'open-prompt-settings')
+  assert.ok(openBtn)
+  openBtn.props.onClick()
+  assert.deepEqual(JSON.parse(JSON.stringify(modalChanges)), [{ kind: 'prompts', accountId: '', returnToList: false }])
+
+  const openRender = render(pageStates(data, {
+    modal: { kind: 'prompts', accountId: '', returnToList: false },
+  }))
+  assert.ok(openRender.text.includes('自动发送消息设置'))
+  assert.ok(openRender.text.includes('任务 · 开始'))
+  assert.ok(openRender.text.includes('任务 · 继续'))
+  assert.ok(openRender.text.includes('PR · 处理'))
+  const textarea = openRender.nodes.find(node => node.tag === 'textarea')
+  assert.equal(textarea?.props.value, '自定义开始：{{serial}} {{title}}')
+
+  const saveBtn = openRender.nodes.find(node => node.tag === 'button' && node.props['data-action'] === 'save-prompt-settings')
+  assert.ok(saveBtn)
+  saveBtn.props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(savedCalls.length, 1)
+  assert.equal(savedCalls[0].key, 'autoPrompt')
+  assert.deepEqual(JSON.parse(JSON.stringify(savedCalls[0].value)), {
+    enabled: true,
+    confirmBeforeSend: true,
+    taskStart: '自定义开始：{{serial}} {{title}}',
+    taskContinue: '自定义继续：{{title}}',
+    prHandle: '自定义处理 PR：{{branches}}',
+  })
+})
+
+test('supports custom start/continue templates, disabled auto-send, and confirm-before-send preview editing', async () => {
+  const startIssue = makeIssue({ id: 'issue-s', title: '新任务A', serialNumber: 'T-1', statusStageId: '1' })
+  const continueIssue = makeIssue({ id: 'issue-c', title: '进行中B', serialNumber: 'T-2', statusStageId: '2' })
+
+  async function runTaskAction({ autoPrompt, actionIndex, confirmAction = 'send', editedText = '' }) {
+    let definition
+    const context = {
+      window: {
+        __ModuleLoader__: { load(value) { definition = value } },
+        innerHeight: 800,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      console, AbortController, Intl, Date, URL,
+    }
+    vm.runInNewContext(source, context)
+
+    const stateSlots = []
+    const refSlots = []
+    const effectSlots = []
+    let stateIdx = 0
+    let refIdx = 0
+    let effectIdx = 0
+    let pendingEffects = []
+    let latestTree = null
+    let scheduled = false
+    function scheduleRerender() {
+      if (scheduled) return
+      scheduled = true
+      queueMicrotask(() => { scheduled = false; rerender() })
+    }
+    const React = {
+      createElement(type, props, ...children) { return { type, props: props || {}, children } },
+      useState(initial) {
+        const idx = stateIdx++
+        if (!(idx in stateSlots)) stateSlots[idx] = typeof initial === 'function' ? initial() : initial
+        const setState = (updater) => {
+          stateSlots[idx] = typeof updater === 'function' ? updater(stateSlots[idx]) : updater
+          scheduleRerender()
+        }
+        return [stateSlots[idx], setState]
+      },
+      useRef(initial) {
+        const idx = refIdx++
+        if (!(idx in refSlots)) refSlots[idx] = { current: initial }
+        return refSlots[idx]
+      },
+      useCallback(fn) { return fn },
+      useEffect(effect, deps) {
+        const idx = effectIdx++
+        const prev = effectSlots[idx]
+        const changed = !prev || !deps || deps.some((d, i) => !Object.is(d, prev.deps[i]))
+        if (changed) pendingEffects.push({ idx, effect, deps })
+      },
+      useSyncExternalStore(_sub, getSnapshot) { return getSnapshot() },
+      useId() { return 'test-id' },
+    }
+    const plugin = definition.factory((name) => {
+      if (name === 'react') return React
+      if (name === '@deepseek-ai/dsh-client-ui-primitives') return {}
+      throw new Error(`Unexpected require: ${name}`)
+    })
+    const registrations = []
+    const openedWorkspaces = []
+    const focusedSessions = []
+    const sessionCalls = { create: [], prompt: [] }
+    const rpc = {
+      async call(_channel, endpoint, payload) {
+        if (endpoint === 'load') {
+          return { ok: true, value: issueData({ items: [startIssue, continueIssue], totalCount: 2, hasMore: false, truncated: false }) }
+        }
+        if (endpoint === 'detail') {
+          const base = payload.issueId === 'issue-s' ? startIssue : continueIssue
+          return { ok: true, value: { ...base, description: `详情-${base.serialNumber}` } }
+        }
+        if (endpoint === 'cloneRepos') {
+          return {
+            ok: true,
+            value: {
+              empty: false,
+              baseDir: '/Users/tester/project',
+              results: [{ name: 'repo-a', path: 'repo-a', targetDir: '/Users/tester/project/repo-a', status: 'exists', error: '' }],
+            },
+          }
+        }
+        throw new Error(`Unexpected RPC: ${endpoint}`)
+      },
+    }
+    const workspaces = { async create(input) { return { workspaceId: 'ws-9', path: input.path } } }
+    const uiWorkspace = {
+      async openWorkspace(id) { openedWorkspaces.push(id) },
+      async openSession(id) { focusedSessions.push(id) },
+    }
+    const sessionRemote = {
+      async create(req) { sessionCalls.create.push(req); return { ok: true, value: { sessionId: 'sess-9' } } },
+      async prompt(req) { sessionCalls.prompt.push(req); return { ok: true, value: { accepted: true } } },
+    }
+    const snap = {
+      status: 'ready',
+      writable: true,
+      value: {
+        accounts: [{ id: 'acc-1', platform: 'codeup', username: 'tester' }],
+        selectedAccountId: 'acc-1',
+        autoPrompt,
+      },
+    }
+    plugin.apply({
+      effect(setup) { return setup() },
+      locale: { register() { return () => {} }, bind() { return key => zhDict[key] ?? key } },
+      configForms: { get: () => ({ getSnapshot: () => snap, subscribe: () => () => {} }) },
+      remote: { credentials: {}, session: sessionRemote },
+      connection: { rpc },
+      workspaces,
+      uiWorkspace,
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }) }, selectPanel() {} },
+      slots: {
+        inject(_owner, setup) { return setup() },
+        register(options, component) { registrations.push({ options, component }); return () => {} },
+      },
+    })
+
+    const main = registrations.find(item => item.options.name === 'main')
+    function findNode(node, name) {
+      if (!node || typeof node !== 'object') return null
+      if (Array.isArray(node)) { for (const c of node) { const f = findNode(c, name); if (f) return f }; return null }
+      if (typeof node.type === 'function' && node.type.name === name) return node
+      if (typeof node.type === 'function') return findNode(node.type({ ...node.props, children: node.children }), name)
+      return findNode(node.children, name)
+    }
+    const mainTree = React.createElement(main.component, { ...main.options.inject(), t: key => zhDict[key] ?? key })
+    const workbenchNode = findNode(mainTree, 'IssueWorkbench')
+    const IssueWorkbench = workbenchNode.type
+    const workbenchProps = workbenchNode.props
+
+    function collect(node, pred, list = []) {
+      if (!node || typeof node !== 'object') return list
+      if (Array.isArray(node)) { node.forEach(c => collect(c, pred, list)); return list }
+      if (typeof node.type === 'function') {
+        if (node.type.name === 'IssueListItem' || node.type.name === 'TaskCloneModal' || node.type.name === 'DialogModal') {
+          collect(node.type({ ...node.props, children: node.children }), pred, list)
+        }
+        return list
+      }
+      if (pred(node)) list.push(node)
+      if (node.props?.footer) collect(node.props.footer, pred, list)
+      if (Array.isArray(node.children)) node.children.forEach(c => collect(c, pred, list))
+      return list
+    }
+
+    function rerender() {
+      stateIdx = 0; refIdx = 0; effectIdx = 0; pendingEffects = []
+      latestTree = IssueWorkbench(workbenchProps)
+      const effectsToRun = pendingEffects
+      pendingEffects = []
+      for (const item of effectsToRun) {
+        effectSlots[item.idx]?.cleanup?.()
+        effectSlots[item.idx] = { deps: item.deps, cleanup: undefined }
+        const cleanup = item.effect()
+        effectSlots[item.idx].cleanup = typeof cleanup === 'function' ? cleanup : undefined
+      }
+    }
+
+    rerender()
+    await new Promise(resolve => setTimeout(resolve, 25))
+    const actionBtns = collect(latestTree, n => n.type === 'button' && String(n.props?.className).includes('__taskActionBtn'))
+    actionBtns[actionIndex].props.onClick({ stopPropagation() {} })
+    await new Promise(resolve => setTimeout(resolve, 25))
+
+    const previewStatus = stateSlots[6].status
+    const previewDraft = stateSlots[6].promptDraft || ''
+    if (previewStatus === 'confirm-prompt') {
+      if (editedText) {
+        const ta = collect(latestTree, n => n.type === 'textarea')[0]
+        assert.ok(ta)
+        ta.props.onChange({ target: { value: editedText } })
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      const targetAction = confirmAction === 'skip' ? 'skip-send-prompt' : 'confirm-send-prompt'
+      const btn = collect(latestTree, n => n.type === 'button' && n.props?.['data-action'] === targetAction)[0]
+      assert.ok(btn, `expected modal button ${targetAction}`)
+      btn.props.onClick()
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+
+    return { previewStatus, previewDraft, openedWorkspaces, focusedSessions, sessionCalls, finalStatus: stateSlots[6].status }
+  }
+
+  // 1. Custom taskStart template
+  const startRes = await runTaskAction({
+    autoPrompt: { enabled: true, confirmBeforeSend: false, taskStart: 'START {{serial}}: {{title}} | {{description}}', taskContinue: 'CONT {{serial}}' },
+    actionIndex: 0,
+  })
+  assert.equal(startRes.openedWorkspaces[0], 'ws-9')
+  assert.equal(startRes.focusedSessions[0], 'sess-9')
+  assert.equal(startRes.sessionCalls.prompt[0].content[0].text, 'START T-1: 新任务A | 详情-T-1')
+
+  // 2. Custom taskContinue template creates a new session and sends continue template
+  const contRes = await runTaskAction({
+    autoPrompt: { enabled: true, confirmBeforeSend: false, taskStart: 'START {{serial}}', taskContinue: 'CONT {{serial}}: {{title}}' },
+    actionIndex: 1,
+  })
+  assert.equal(contRes.sessionCalls.create.length, 1)
+  assert.equal(contRes.sessionCalls.prompt[0].content[0].text, 'CONT T-2: 进行中B')
+
+  // 3. Disabled auto-send opens workspace without creating a session
+  const disabledRes = await runTaskAction({
+    autoPrompt: { enabled: false, confirmBeforeSend: false, taskStart: 'SHOULD NOT SEND' },
+    actionIndex: 0,
+  })
+  assert.equal(disabledRes.openedWorkspaces[0], 'ws-9')
+  assert.equal(disabledRes.sessionCalls.create.length, 0)
+  assert.equal(disabledRes.sessionCalls.prompt.length, 0)
+
+  // 4. Confirm-before-send lets user edit before sending
+  const confirmSendRes = await runTaskAction({
+    autoPrompt: { enabled: true, confirmBeforeSend: true, taskStart: 'DRAFT {{serial}}' },
+    actionIndex: 0,
+    confirmAction: 'send',
+    editedText: 'EDITED BY USER: T-1',
+  })
+  assert.equal(confirmSendRes.previewStatus, 'confirm-prompt')
+  assert.equal(confirmSendRes.previewDraft, 'DRAFT T-1')
+  assert.equal(confirmSendRes.openedWorkspaces[0], 'ws-9')
+  assert.equal(confirmSendRes.sessionCalls.prompt[0].content[0].text, 'EDITED BY USER: T-1')
+
+  // 5. Confirm-before-send skip opens workspace without sending
+  const confirmSkipRes = await runTaskAction({
+    autoPrompt: { enabled: true, confirmBeforeSend: true, taskStart: 'DRAFT {{serial}}' },
+    actionIndex: 0,
+    confirmAction: 'skip',
+  })
+  assert.equal(confirmSkipRes.previewStatus, 'confirm-prompt')
+  assert.equal(confirmSkipRes.openedWorkspaces[0], 'ws-9')
+  assert.equal(confirmSkipRes.sessionCalls.create.length, 0)
+  assert.equal(confirmSkipRes.sessionCalls.prompt.length, 0)
 })

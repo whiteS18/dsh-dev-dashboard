@@ -28,16 +28,28 @@ const accountSchema = Schema
     })
   : undefined
 
+const autoPromptSchema = Schema
+  ? Schema.object({
+      enabled: Schema.boolean().default(true),
+      confirmBeforeSend: Schema.boolean().default(false),
+      taskStart: Schema.string().default(''),
+      taskContinue: Schema.string().default(''),
+      prHandle: Schema.string().default(''),
+    }).default({})
+  : undefined
+
 /**
- * Only non-secret account metadata and selection live in ordinary configuration.
- * Fields are marked volatile so DSH's settings service exposes them to the
- * page's configForms controller and hot-commits edits without a restart, while
- * `settings.configure({ auto: false })` suppresses the generic auto form.
+ * Only non-secret account metadata, selection, and prompt templates live in
+ * ordinary configuration. Fields are marked volatile so DSH's settings service
+ * exposes them to the page's configForms controller and hot-commits edits
+ * without a restart, while `settings.configure({ auto: false })` suppresses
+ * the generic auto form.
  */
 export const Config = Schema
   ? Schema.object({
       accounts: markVolatile(Schema.array(accountSchema).default([])),
       selectedAccountId: markVolatile(Schema.string().default('')),
+      autoPrompt: markVolatile(autoPromptSchema),
     })
   : undefined
 

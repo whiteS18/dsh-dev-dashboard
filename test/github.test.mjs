@@ -471,3 +471,43 @@ test('listPullRequests scans accessible repos, filters by state/search, and pull
   assert.equal(detail.sourceBranch, 'feat/prs')
   assert.equal(detail.targetBranch, 'main')
 })
+
+test('listPullRequests retries transient fetch failures and skips repos that stay unreachable', async () => {
+  let alphaAttempts = 0
+  let betaAttempts = 0
+  const { fetchImpl } = mockFetch((call) => {
+    const path = pathname(call)
+    if (path === '/user') return response({ id: 1, login: 'octocat' })
+    if (path === '/user/repos') {
+      return response([makeRepo('octocat/alpha'), makeRepo('octocat/beta')])
+    }
+    if (path === '/repos/octocat/alpha/pulls') {
+      alphaAttempts += 1
+      throw new TypeError('fetch failed')
+    }
+    if (path === '/repos/octocat/beta/pulls') {
+      betaAttempts += 1
+      if (betaAttempts === 1) throw new TypeError('fetch failed')
+      return response([{
+        number: 7,
+        title: 'Recovered PR',
+        state: 'open',
+        head: { ref: 'feat/x' },
+        base: { ref: 'main', repo: makeRepo('octocat/beta') },
+        user: { id: 1, login: 'octocat' },
+        html_url: 'https://github.com/octocat/beta/pull/7',
+        created_at: '2026-11-20T00:00:00Z',
+        updated_at: '2026-11-23T00:00:00Z',
+      }])
+    }
+    throw new Error(`Unexpected path: ${path}`)
+  })
+
+  const api = createGitHubApi({ fetch: fetchImpl })
+  const result = await api.listPullRequests({ token: TOKEN })
+
+  assert.equal(alphaAttempts, 3)
+  assert.equal(betaAttempts, 2)
+  assert.equal(result.totalCount, 1)
+  assert.equal(result.items[0].id, 'octocat/beta#7')
+})
