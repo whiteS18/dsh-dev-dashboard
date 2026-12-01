@@ -1222,7 +1222,12 @@ test('clicking Start or Continue selects the issue and triggers cloneRepos RPC',
   assert.equal(promptRequest.sessionId, 'sess-1')
   assert.equal(promptRequest.mode, 'queue')
   const promptText = promptRequest.content[0].text
-  assert.match(promptText, /\/grill-with-docs \/to-spec \/to-tickets \/implement/)
+  assert.match(promptText, /Matt Pocock Skills/)
+  assert.match(promptText, /\.scratch\//)
+  assert.match(promptText, /\/implement-spec|\/implement/)
+  assert.match(promptText, /\/prototype/)
+  assert.match(promptText, /\/handoff/)
+  assert.match(promptText, /\/retro/)
   assert.match(promptText, /修复登录超时/)
   assert.match(promptText, /完整描述：把登录超时改为 60s/)
 
@@ -2025,6 +2030,9 @@ test('clicking Start on an open PR clones its repository, opens workspace, and l
   assert.ok(sentPrompts[0].content[0].text.includes('feat/prs -> main'))
   assert.ok(sentPrompts[0].content[0].text.includes('Detailed PR markdown body'))
   assert.ok(sentPrompts[0].content[0].text.includes('https://github.com/octocat/demo-app/pull/12'))
+  assert.ok(sentPrompts[0].content[0].text.includes('/code-review'))
+  assert.ok(sentPrompts[0].content[0].text.includes('/prototype'))
+  assert.ok(sentPrompts[0].content[0].text.includes('/retro'))
   assert.equal(stateSlots[8].status, 'idle')
 
   const cloneCall = rpcCalls.find(call => call.endpoint === 'cloneRepo')
@@ -2376,4 +2384,236 @@ test('supports custom start/continue templates, disabled auto-send, and confirm-
   assert.equal(confirmSkipRes.openedWorkspaces[0], 'ws-9')
   assert.equal(confirmSkipRes.sessionCalls.create.length, 0)
   assert.equal(confirmSkipRes.sessionCalls.prompt.length, 0)
+})
+
+test('sends task continue prompt reliably when DSH connects workspace or unmounts panel on openWorkspace', async () => {
+  const continueIssue = makeIssue({ id: 'issue-cont', title: '继续开发任务', serialNumber: 'T-42', statusStageId: '2' })
+
+  async function runScenario({ withConnectWorkspace, promptError = null }) {
+    let definition
+    const context = {
+      window: {
+        __ModuleLoader__: { load(value) { definition = value } },
+        innerHeight: 800,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      console, AbortController, Intl, Date, URL,
+    }
+    vm.runInNewContext(source, context)
+
+    const stateSlots = []
+    const refSlots = []
+    const effectSlots = []
+    let stateIdx = 0
+    let refIdx = 0
+    let effectIdx = 0
+    let pendingEffects = []
+    let latestTree = null
+    let scheduled = false
+    function scheduleRerender() {
+      if (scheduled) return
+      scheduled = true
+      queueMicrotask(() => { scheduled = false; rerender() })
+    }
+    const React = {
+      createElement(type, props, ...children) { return { type, props: props || {}, children } },
+      useState(initial) {
+        const idx = stateIdx++
+        if (!(idx in stateSlots)) stateSlots[idx] = typeof initial === 'function' ? initial() : initial
+        const setState = (updater) => {
+          stateSlots[idx] = typeof updater === 'function' ? updater(stateSlots[idx]) : updater
+          scheduleRerender()
+        }
+        return [stateSlots[idx], setState]
+      },
+      useRef(initial) {
+        const idx = refIdx++
+        if (!(idx in refSlots)) refSlots[idx] = { current: initial }
+        return refSlots[idx]
+      },
+      useCallback(fn) { return fn },
+      useEffect(effect, deps) {
+        const idx = effectIdx++
+        const prev = effectSlots[idx]
+        const changed = !prev || !deps || deps.some((d, i) => !Object.is(d, prev.deps[i]))
+        if (changed) pendingEffects.push({ idx, effect, deps })
+      },
+      useSyncExternalStore(_sub, getSnapshot) { return getSnapshot() },
+      useId() { return 'test-id' },
+    }
+    const plugin = definition.factory((name) => {
+      if (name === 'react') return React
+      if (name === '@deepseek-ai/dsh-client-ui-primitives') return {}
+      throw new Error(`Unexpected require: ${name}`)
+    })
+
+    const events = []
+    const sessionCalls = { create: [], prompt: [] }
+    const registrations = []
+
+    function simulatePanelUnmount() {
+      events.push('unmount')
+      for (const slot of effectSlots) {
+        slot?.cleanup?.()
+      }
+    }
+
+    const rpc = {
+      async call(_channel, endpoint) {
+        if (endpoint === 'load') {
+          return { ok: true, value: issueData({ items: [continueIssue], totalCount: 1, hasMore: false, truncated: false }) }
+        }
+        if (endpoint === 'detail') {
+          return { ok: true, value: { ...continueIssue, description: '详细继续说明' } }
+        }
+        if (endpoint === 'cloneRepos') {
+          return {
+            ok: true,
+            value: {
+              empty: false,
+              baseDir: '/Users/tester/project',
+              results: [{ name: 'repo-c', path: 'repo-c', targetDir: '/Users/tester/project/repo-c', status: 'exists', error: '' }],
+            },
+          }
+        }
+        throw new Error(`Unexpected RPC: ${endpoint}`)
+      },
+    }
+    const workspaces = { async create(input) { return { workspaceId: 'ws-cont', path: input.path } } }
+    const uiWorkspace = withConnectWorkspace
+      ? {
+          async connectWorkspace(wsId) {
+            events.push(`connectWorkspace:${wsId}`)
+            return 'sess-connected'
+          },
+          async openWorkspace(wsId) {
+            events.push(`openWorkspace:${wsId}`)
+            simulatePanelUnmount()
+          },
+          openSession(sid) {
+            events.push(`openSession:${sid}`)
+            simulatePanelUnmount()
+          },
+        }
+      : {
+          async openWorkspace(wsId, beforeOpen) {
+            events.push(`openWorkspace:${wsId}`)
+            beforeOpen?.('sess-before-open')
+            // Mirrors real DSH AppFrame unmounting the panel on selectPanel(null)
+            simulatePanelUnmount()
+          },
+        }
+    const sessionRemote = {
+      async create(req) {
+        events.push(`session.create:${req.workspaceId}`)
+        sessionCalls.create.push(req)
+        return { ok: true, value: { sessionId: 'sess-extra' } }
+      },
+      async prompt(req) {
+        events.push(`session.prompt:${req.sessionId}`)
+        sessionCalls.prompt.push(req)
+        if (promptError) return { ok: false, error: { code: 'session/failed', message: promptError } }
+        return { ok: true, value: { accepted: true } }
+      },
+    }
+
+    plugin.apply({
+      effect(setup) { return setup() },
+      locale: { register() { return () => {} }, bind() { return key => zhDict[key] ?? key } },
+      configForms: { get: () => ({ getSnapshot: () => accountSnapshot(), subscribe: () => () => {} }) },
+      remote: { credentials: {}, session: sessionRemote },
+      connection: { rpc },
+      workspaces,
+      uiWorkspace,
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }) }, selectPanel() {} },
+      slots: {
+        inject(_owner, setup) { return setup() },
+        register(options, component) { registrations.push({ options, component }); return () => {} },
+      },
+    })
+
+    const main = registrations.find(item => item.options.name === 'main')
+    function findNode(node, name) {
+      if (!node || typeof node !== 'object') return null
+      if (Array.isArray(node)) { for (const c of node) { const f = findNode(c, name); if (f) return f }; return null }
+      if (typeof node.type === 'function' && node.type.name === name) return node
+      if (typeof node.type === 'function') return findNode(node.type({ ...node.props, children: node.children }), name)
+      return findNode(node.children, name)
+    }
+    const mainTree = React.createElement(main.component, { ...main.options.inject(), t: key => zhDict[key] ?? key })
+    const workbenchNode = findNode(mainTree, 'IssueWorkbench')
+    const IssueWorkbench = workbenchNode.type
+    const workbenchProps = workbenchNode.props
+
+    function collect(node, pred, list = []) {
+      if (!node || typeof node !== 'object') return list
+      if (Array.isArray(node)) { node.forEach(c => collect(c, pred, list)); return list }
+      if (typeof node.type === 'function') {
+        if (node.type.name === 'IssueListItem') {
+          collect(node.type({ ...node.props, children: node.children }), pred, list)
+        }
+        return list
+      }
+      if (pred(node)) list.push(node)
+      if (Array.isArray(node.children)) node.children.forEach(c => collect(c, pred, list))
+      return list
+    }
+
+    function rerender() {
+      stateIdx = 0; refIdx = 0; effectIdx = 0; pendingEffects = []
+      latestTree = IssueWorkbench(workbenchProps)
+      const effectsToRun = pendingEffects
+      pendingEffects = []
+      for (const item of effectsToRun) {
+        effectSlots[item.idx]?.cleanup?.()
+        effectSlots[item.idx] = { deps: item.deps, cleanup: undefined }
+        const cleanup = item.effect()
+        effectSlots[item.idx].cleanup = typeof cleanup === 'function' ? cleanup : undefined
+      }
+    }
+
+    rerender()
+    await new Promise(resolve => setTimeout(resolve, 25))
+    const continueBtn = collect(latestTree, n => n.type === 'button' && n.props?.['data-action'] === 'continue')[0]
+    assert.ok(continueBtn)
+    continueBtn.props.onClick({ stopPropagation() {} })
+    await new Promise(resolve => setTimeout(resolve, 25))
+
+    return { events, sessionCalls, cloneState: stateSlots[6] }
+  }
+
+  // 1. Real DSH path: connectWorkspace -> prompt -> openSession (no duplicate session.create)
+  const dshRes = await runScenario({ withConnectWorkspace: true })
+  assert.deepEqual(dshRes.events, [
+    'connectWorkspace:ws-cont',
+    'session.prompt:sess-connected',
+    'openSession:sess-connected',
+    'unmount',
+  ])
+  assert.equal(dshRes.sessionCalls.create.length, 0)
+  assert.equal(dshRes.sessionCalls.prompt.length, 1)
+  assert.equal(dshRes.sessionCalls.prompt[0].sessionId, 'sess-connected')
+  assert.ok(dshRes.sessionCalls.prompt[0].content[0].text.includes('继续开发任务'))
+  assert.ok(dshRes.sessionCalls.prompt[0].content[0].text.includes('详细继续说明'))
+
+  // 2. Fallback openWorkspace path where openWorkspace unmounts the panel immediately
+  const unmountRes = await runScenario({ withConnectWorkspace: false })
+  assert.deepEqual(unmountRes.events, [
+    'openWorkspace:ws-cont',
+    'unmount',
+    'session.prompt:sess-before-open',
+  ])
+  assert.equal(unmountRes.sessionCalls.create.length, 0)
+  assert.equal(unmountRes.sessionCalls.prompt.length, 1)
+  assert.equal(unmountRes.sessionCalls.prompt[0].sessionId, 'sess-before-open')
+
+  // 3. Prompt failure stays visible in the modal without silently navigating to an empty dialog
+  const failRes = await runScenario({ withConnectWorkspace: true, promptError: 'model unavailable' })
+  assert.deepEqual(failRes.events, [
+    'connectWorkspace:ws-cont',
+    'session.prompt:sess-connected',
+  ])
+  assert.equal(failRes.cloneState.status, 'done')
+  assert.ok(failRes.cloneState.error.includes('model unavailable'))
 })

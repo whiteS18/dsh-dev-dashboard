@@ -1766,30 +1766,29 @@ window.__ModuleLoader__.load({
     }
 
     const DEFAULT_TASK_START_TEMPLATE = [
-      '/grill-with-docs /to-spec /to-tickets /implement',
-      '',
-      '这是来自 {{platform}} 的任务，请按 Matt Pocock 技能流程完成开发修复：',
-      '',
-      '1. 先用 grill-with-docs 拷问澄清需求与方案（必要时沉淀 ADR / 术语表）；',
-      '2. 澄清后用 to-spec 综合产出 spec；',
-      '3. 用 to-tickets 拆成可逐票实施的切片；',
-      '4. 用 implement 逐票实现（驱动 tdd、类型检查，完成后 code-review 并提交到当前分支）。',
+      '/grill-with-docs 请按 Matt Pocock Skills 流程处理这张任务。',
+      '先阅读 README、GLOSSARY.md、docs/adr/ 与 .scratch/ 现有产物，并按入口路由选择：仓库未初始化先 /setup-matt-pocock-skills（每仓库一次）；方向模糊或跨多会话先 /wayfinder；外部零散需求先 /triage；诡异难查 Bug 先 /diagnosing-bugs；否则进入标准主流程。',
       '',
       '任务信息：',
       '{{meta}}',
       '',
       '任务描述：',
       '{{description}}',
+      '',
+      '本会话只做规划与拆单；完成标准是术语/ADR 已沉淀、未决设计问题已用 /prototype 关闭、spec 与 tickets 已落盘，并输出可直接粘贴到新会话的启动语。',
+      '1. 用大白话逐个确认业务边界、交互细节和风险点；决策写入 GLOSSARY.md 与 docs/adr/。复杂 UI 或状态模型拿不准时可先 /prototype；需要独立目录/会话时用 /handoff 往返，只带回结论与 prototype/<name> 分支引用。',
+      '2. 收口后执行 /to-spec：Spec 只保存到本地 .scratch/<feature-slug>/spec.md，不在外部任务系统建父任务。',
+      '3. Spec 后复核：若仍有只能靠运行代码回答的 UI/状态模型问题，先 /prototype 关闭并把答案写回 spec；没有未决问题再继续。',
+      '4. 执行 /to-tickets：把 Spec 拆成按依赖排序的扁平工单，每个工单可在单次会话内完成并带验收标准；先列清单确认粒度与依赖，确认后创建平级独立任务并同步 .scratch/。',
+      '5. 输出新会话启动语：优先 /implement-spec 读取 .scratch/<feature-slug>/spec.md 与全部工单；单票精控用 /implement <ticket>。启动语需要求 TDD、跑通 typecheck/lint/test/build、完成 /code-review，收尾在编码会话执行 /retro。',
     ].join('\n')
 
     const DEFAULT_TASK_CONTINUE_TEMPLATE = [
-      '/grill-with-docs /to-spec /to-tickets /implement',
+      '请按 Matt Pocock Skills 流程继续这张进行中任务。先检查 git 状态、当前分支、已有提交与未完成改动，并读取 .scratch/ 下的 spec.md 与工单，判断当前阶段后再行动：',
       '',
-      '这是来自 {{platform}} 的进行中任务，请基于当前仓库已有进度继续完成开发修复：',
-      '',
-      '1. 先检查当前分支状态、已有提交与未完成改动，梳理当前进度；',
-      '2. 结合任务信息与剩余需求，继续推进实现、测试与类型检查；',
-      '3. 完成后进行 code-review 并整理提交到当前分支。',
+      '- 已有 spec+tickets 且实现未完成：本会话作为编码会话，按 blocking edges 领取工单，用 /implement 或 /implement-spec；每票 TDD，跑通 typecheck/lint/test/build，完成 /code-review。',
+      '- 实现已完成待收尾：核对门禁全绿，执行 /retro，总结改动、验证结果与建议的合并/tag。',
+      '- 缺 spec/tickets 或 spec 仍有未决设计问题：需求不清先 /grill-with-docs，收口后 /to-spec（只写 .scratch/<feature-slug>/spec.md）；未决 UI/状态模型问题先 /prototype（必要时 /handoff 往返）并写回 spec，再 /to-tickets，产出后输出新会话启动语。',
       '',
       '任务信息：',
       '{{meta}}',
@@ -1799,11 +1798,13 @@ window.__ModuleLoader__.load({
     ].join('\n')
 
     const DEFAULT_PR_HANDLE_TEMPLATE = [
-      '这是来自 {{platform}} 的 Pull Request，请帮助处理与评审该 PR：',
+      '请按 Matt Pocock Skills 流程处理这个 {{platform}} Pull Request。先确认仓库状态并检出 PR 源分支（必要时拉取远端），再读取 diff、描述与关联任务，按改动类型选择最小充分流程：',
       '',
-      '1. 检查当前仓库状态并切换到对应 PR 源分支（必要时先拉取远端分支）；',
-      '2. 审阅变更内容，检查潜在缺陷、类型检查/测试与合并冲突情况；',
-      '3. 结合 PR 描述与代码现状给出评审意见或完成必要的修改与验证。',
+      '- 评审/验证：用 /code-review 对照 PR 描述、仓库规范与编码标准检查 diff；涉及诡异 Bug 或失败时先用 /diagnosing-bugs 建稳定复现。',
+      '- 需要修改：用 /tdd 逐片实现并跑通 typecheck/lint/test/build，完成后 /code-review；小改动可直接 /implement，跨会话大改动先 /to-spec + /to-tickets（spec 后有未决设计问题先 /prototype）并输出新会话启动语。',
+      '- 收尾：在当前会话执行 /retro，把重复踩坑沉淀为检查或规范；汇报评审结论、修改内容、验证命令与结果。',
+      '',
+      '除非 PR 描述或任务明确要求，不要 merge、push 或发布；完成后给我可粘贴的总结与下一步建议。',
       '',
       'PR 信息：',
       '{{meta}}',
@@ -1832,14 +1833,26 @@ window.__ModuleLoader__.load({
       )).trim()
     }
 
-    async function launchTaskSkillSession(sessionRemote, uiWorkspace, { workspaceId, prompt }) {
-      const created = remoteValue(await sessionRemote.create({ workspaceId }))
-      const sessionId = created?.sessionId
-      if (!sessionId) throw new Error('session/create returned no sessionId')
-      if (uiWorkspace) {
-        const focusFn = uiWorkspace.openSession ?? uiWorkspace.selectSession ?? uiWorkspace.focusSession
-        if (typeof focusFn === 'function') {
-          try { await focusFn.call(uiWorkspace, sessionId) } catch (_error) { /* Best-effort UI focus. */ }
+    function canLaunchSessionPrompt(sessionRemote, uiWorkspace) {
+      return Boolean(
+        sessionRemote
+        && typeof sessionRemote.prompt === 'function'
+        && (typeof uiWorkspace?.connectWorkspace === 'function'
+          || typeof sessionRemote.create === 'function'),
+      )
+    }
+
+    async function launchTaskSkillSession(sessionRemote, uiWorkspace, { workspaceId, sessionId: initialSessionId = '', prompt }) {
+      let sessionId = typeof initialSessionId === 'string' ? initialSessionId : ''
+      if (!sessionId) {
+        const created = remoteValue(await sessionRemote.create({ workspaceId }))
+        sessionId = created?.sessionId || ''
+        if (!sessionId) throw new Error('session/create returned no sessionId')
+        if (uiWorkspace) {
+          const focusFn = uiWorkspace.openSession ?? uiWorkspace.selectSession ?? uiWorkspace.focusSession
+          if (typeof focusFn === 'function') {
+            try { await focusFn.call(uiWorkspace, sessionId) } catch (_error) { /* Best-effort UI focus. */ }
+          }
         }
       }
       const text = String(prompt || '').trim()
@@ -2295,16 +2308,13 @@ window.__ModuleLoader__.load({
       const loadMoreControllerRef = React.useRef(null)
       const countControllerRef = React.useRef(null)
       const cloneControllerRef = React.useRef(null)
+      const handingOffRef = React.useRef(false)
       const loadingMoreRef = React.useRef(false)
       const queryKeyRef = React.useRef('')
       const isGitHub = account.platform === 'github'
       const isSupportedPlatform = SUPPORTED_ISSUE_PLATFORMS.has(account.platform)
       const canLoad = isSupportedPlatform && Boolean(rpc)
-      const canLaunchSkillSession = Boolean(
-        sessionRemote
-        && typeof sessionRemote.create === 'function'
-        && typeof sessionRemote.prompt === 'function',
-      )
+      const canLaunchSkillSession = canLaunchSessionPrompt(sessionRemote, uiWorkspace)
 
       React.useEffect(() => {
         if (!canLoad) return
@@ -2512,8 +2522,16 @@ window.__ModuleLoader__.load({
       const finalizeTaskWorkspaceAndPrompt = React.useCallback(async ({
         controller, issue, actionKind, baseDir, results, workspaceId, sendPrompt, promptText,
       }) => {
+        const hasConnectAndOpen = Boolean(
+          sendPrompt
+          && workspaceId
+          && canLaunchSkillSession
+          && uiWorkspace
+          && typeof uiWorkspace.connectWorkspace === 'function'
+          && typeof uiWorkspace.openSession === 'function',
+        )
         setCloneState({
-          status: 'opening-workspace',
+          status: hasConnectAndOpen ? 'starting-agent' : 'opening-workspace',
           issue,
           actionKind,
           baseDir,
@@ -2523,8 +2541,62 @@ window.__ModuleLoader__.load({
           error: '',
         })
         try {
+          if (hasConnectAndOpen) {
+            const sessionId = await uiWorkspace.connectWorkspace(workspaceId)
+            if (!sessionId) throw new Error('uiWorkspace.connectWorkspace returned no sessionId')
+            if (controller.signal.aborted) return
+            try {
+              await launchTaskSkillSession(sessionRemote, uiWorkspace, {
+                workspaceId,
+                sessionId,
+                prompt: promptText,
+              })
+            } catch (skillError) {
+              if (controller.signal.aborted) return
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              const skillMsg = skillError instanceof Error ? skillError.message : String(skillError || '')
+              setCloneState({
+                status: 'done',
+                issue,
+                actionKind,
+                baseDir,
+                results,
+                error: `${t('skillKickoffError')} ${skillMsg}`.trim(),
+              })
+              return
+            }
+            if (controller.signal.aborted) return
+            handingOffRef.current = true
+            try {
+              await uiWorkspace.openSession(sessionId)
+            } finally {
+              handingOffRef.current = false
+            }
+            if (controller.signal.aborted) return
+            if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+            setCloneState({
+              status: 'idle',
+              issue: null,
+              actionKind: 'start',
+              baseDir: '',
+              results: [],
+              error: '',
+            })
+            return
+          }
+
+          let openedSessionId = ''
           if (workspaceId) {
-            await uiWorkspace.openWorkspace(workspaceId)
+            // Opening a workspace closes this panel and unmounts this component;
+            // keep the handoff controller alive so the follow-up prompt still sends.
+            handingOffRef.current = true
+            try {
+              await uiWorkspace.openWorkspace(workspaceId, (sid) => {
+                if (typeof sid === 'string' && sid) openedSessionId = sid
+              })
+            } finally {
+              handingOffRef.current = false
+            }
           }
           if (controller.signal.aborted) return
           if (sendPrompt && workspaceId) {
@@ -2551,6 +2623,7 @@ window.__ModuleLoader__.load({
             try {
               await launchTaskSkillSession(sessionRemote, uiWorkspace, {
                 workspaceId,
+                sessionId: openedSessionId,
                 prompt: promptText,
               })
             } catch (skillError) {
@@ -2786,6 +2859,7 @@ window.__ModuleLoader__.load({
       }, [])
 
       const closeCloneModal = React.useCallback(() => {
+        handingOffRef.current = false
         cloneControllerRef.current?.abort()
         cloneControllerRef.current = null
         setCloneState({
@@ -2799,7 +2873,9 @@ window.__ModuleLoader__.load({
       }, [])
 
       React.useEffect(() => () => {
-        cloneControllerRef.current?.abort()
+        if (!handingOffRef.current) {
+          cloneControllerRef.current?.abort()
+        }
         cloneControllerRef.current = null
       }, [])
 
@@ -3930,16 +4006,13 @@ window.__ModuleLoader__.load({
       const sentinelRef = React.useRef(null)
       const loadMoreControllerRef = React.useRef(null)
       const cloneControllerRef = React.useRef(null)
+      const handingOffRef = React.useRef(false)
       const loadingMoreRef = React.useRef(false)
       const queryKeyRef = React.useRef('')
       const isGitHub = account.platform === 'github'
       const isSupportedPlatform = SUPPORTED_ISSUE_PLATFORMS.has(account.platform)
       const canLoad = isSupportedPlatform && Boolean(rpc)
-      const canLaunchSkillSession = Boolean(
-        sessionRemote
-        && typeof sessionRemote.create === 'function'
-        && typeof sessionRemote.prompt === 'function',
-      )
+      const canLaunchSkillSession = canLaunchSessionPrompt(sessionRemote, uiWorkspace)
 
       React.useEffect(() => {
         const trimmed = searchInput.trim()
@@ -4124,8 +4197,16 @@ window.__ModuleLoader__.load({
       const finalizePrWorkspaceAndPrompt = React.useCallback(async ({
         controller, pr, baseDir, results, workspaceId, sendPrompt, promptText,
       }) => {
+        const hasConnectAndOpen = Boolean(
+          sendPrompt
+          && workspaceId
+          && canLaunchSkillSession
+          && uiWorkspace
+          && typeof uiWorkspace.connectWorkspace === 'function'
+          && typeof uiWorkspace.openSession === 'function',
+        )
         setCloneState({
-          status: 'opening-workspace',
+          status: hasConnectAndOpen ? 'starting-agent' : 'opening-workspace',
           pr,
           baseDir,
           results,
@@ -4134,8 +4215,60 @@ window.__ModuleLoader__.load({
           error: '',
         })
         try {
+          if (hasConnectAndOpen) {
+            const sessionId = await uiWorkspace.connectWorkspace(workspaceId)
+            if (!sessionId) throw new Error('uiWorkspace.connectWorkspace returned no sessionId')
+            if (controller.signal.aborted) return
+            try {
+              await launchTaskSkillSession(sessionRemote, uiWorkspace, {
+                workspaceId,
+                sessionId,
+                prompt: promptText,
+              })
+            } catch (skillError) {
+              if (controller.signal.aborted) return
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              const skillMsg = skillError instanceof Error ? skillError.message : String(skillError || '')
+              setCloneState({
+                status: 'done',
+                pr,
+                baseDir,
+                results,
+                error: `${t('skillKickoffError')} ${skillMsg}`.trim(),
+              })
+              return
+            }
+            if (controller.signal.aborted) return
+            handingOffRef.current = true
+            try {
+              await uiWorkspace.openSession(sessionId)
+            } finally {
+              handingOffRef.current = false
+            }
+            if (controller.signal.aborted) return
+            if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+            setCloneState({
+              status: 'idle',
+              pr: null,
+              baseDir: '',
+              results: [],
+              error: '',
+            })
+            return
+          }
+
+          let openedSessionId = ''
           if (workspaceId) {
-            await uiWorkspace.openWorkspace(workspaceId)
+            // Opening a workspace closes this panel and unmounts this component;
+            // keep the handoff controller alive so the follow-up prompt still sends.
+            handingOffRef.current = true
+            try {
+              await uiWorkspace.openWorkspace(workspaceId, (sid) => {
+                if (typeof sid === 'string' && sid) openedSessionId = sid
+              })
+            } finally {
+              handingOffRef.current = false
+            }
           }
           if (controller.signal.aborted) return
           if (sendPrompt && workspaceId) {
@@ -4160,6 +4293,7 @@ window.__ModuleLoader__.load({
             try {
               await launchTaskSkillSession(sessionRemote, uiWorkspace, {
                 workspaceId,
+                sessionId: openedSessionId,
                 prompt: promptText,
               })
             } catch (skillError) {
@@ -4396,6 +4530,7 @@ window.__ModuleLoader__.load({
       }, [])
 
       const closeCloneModal = React.useCallback(() => {
+        handingOffRef.current = false
         cloneControllerRef.current?.abort()
         cloneControllerRef.current = null
         setCloneState({
@@ -4408,7 +4543,9 @@ window.__ModuleLoader__.load({
       }, [])
 
       React.useEffect(() => () => {
-        cloneControllerRef.current?.abort()
+        if (!handingOffRef.current) {
+          cloneControllerRef.current?.abort()
+        }
         cloneControllerRef.current = null
       }, [])
 
