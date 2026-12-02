@@ -373,11 +373,12 @@ test('cloneRepos resolves task repositories, clones sequentially, and handles em
   assert.deepEqual(emptyResult.value.results, [])
   assert.equal(receivedCloneInput, undefined)
 
-  const clonedResult = await call('cloneRepos', { accountId: ACCOUNT.id, organizationId: 'org-1', issueId: 'issue-1' })
+  const clonedResult = await call('cloneRepos', { accountId: ACCOUNT.id, organizationId: 'org-1', issueId: 'issue-1', worktreeBranch: 'PROJ-1' })
   assert.equal(clonedResult.ok, true)
   assert.equal(receivedRepoQuery.token, TOKEN)
   assert.equal(receivedCloneInput.token, TOKEN)
   assert.equal(receivedCloneInput.username, 'git-user')
+  assert.equal(receivedCloneInput.worktreeBranch, 'PROJ-1')
   assert.equal(clonedResult.value.results.length, 2)
   assert.equal(JSON.stringify(clonedResult).includes(TOKEN), false)
 })
@@ -447,6 +448,7 @@ test('routes GitHub accounts to the GitHub API for load, detail, cloneRepos, and
   assert.equal(cloneRes.ok, true)
   assert.equal(receivedClone.platform, 'github')
   assert.equal(receivedClone.username, 'octocat')
+  assert.equal(receivedClone.worktreeBranch, 'octocat/demo#1')
 })
 
 test('listRepos and cloneRepo forward bounded params and clone a single repository safely', async () => {

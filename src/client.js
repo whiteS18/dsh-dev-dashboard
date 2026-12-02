@@ -121,12 +121,15 @@ window.__ModuleLoader__.load({
       actionHandle: '处理',
       cloneModalTitleStart: '开始任务',
       cloneModalTitleContinue: '继续任务',
-      cloneLoading: '正在查询该任务关联的仓库并依次克隆到 ~/project…',
+      cloneLoading: '正在查询该任务关联的仓库，并以任务 ID 创建 git worktree…',
       cloneNoRepos: '该任务没有关联仓库，请先去关联。',
       cloneTargetDir: '目标目录',
+      cloneBranchInfo: '开发分支',
       cloneStatusCloned: '克隆成功',
       cloneStatusExists: '已存在，已跳过',
       cloneStatusFailed: '克隆失败',
+      cloneStatusWorktreeCreated: '已创建任务 worktree',
+      cloneStatusWorktreeReused: '已复用任务 worktree',
       cloneAllSuccess: '关联仓库已准备就绪。',
       clonePartialFailure: '部分仓库克隆失败，请检查权限或本地目录后重试。',
       cloneError: '克隆关联仓库失败。',
@@ -152,6 +155,12 @@ window.__ModuleLoader__.load({
       promptPreviewHint: '工作区已就绪。确认或修改以下消息后，将打开工作区、新建会话并发送给 AI：',
       promptPreviewSend: '确认发送',
       promptPreviewSkip: '跳过发送，仅打开工作区',
+      promptPreviewModel: '会话模型',
+      promptPreviewModelDefault: '默认模型',
+      promptPreviewModelLoading: '正在读取模型列表…',
+      promptPreviewModelUnavailable: '模型列表读取失败，本次会话将使用默认模型。',
+      promptPreviewReasoning: '推理强度',
+      promptPreviewReasoningDefault: '默认',
       copyCode: '复制代码',
       copied: '已复制',
       footnotes: '注释',
@@ -353,12 +362,15 @@ window.__ModuleLoader__.load({
       actionHandle: 'Handle',
       cloneModalTitleStart: 'Start task',
       cloneModalTitleContinue: 'Continue task',
-      cloneLoading: 'Checking associated repositories and cloning to ~/project…',
+      cloneLoading: 'Checking associated repositories and creating a git worktree named after the task ID…',
       cloneNoRepos: 'This task has no associated repository. Please associate one first.',
       cloneTargetDir: 'Target directory',
+      cloneBranchInfo: 'Development branch',
       cloneStatusCloned: 'Cloned',
       cloneStatusExists: 'Already exists (skipped)',
       cloneStatusFailed: 'Failed',
+      cloneStatusWorktreeCreated: 'Task worktree created',
+      cloneStatusWorktreeReused: 'Task worktree reused',
       cloneAllSuccess: 'Associated repositories are ready.',
       clonePartialFailure: 'Some repositories failed to clone. Check permissions or local directories and retry.',
       cloneError: 'Could not clone associated repositories.',
@@ -384,6 +396,12 @@ window.__ModuleLoader__.load({
       promptPreviewHint: 'Workspace is ready. Review or edit the message below, then open the workspace and send it to AI:',
       promptPreviewSend: 'Send message',
       promptPreviewSkip: 'Skip and open workspace only',
+      promptPreviewModel: 'Session model',
+      promptPreviewModelDefault: 'Default model',
+      promptPreviewModelLoading: 'Loading models…',
+      promptPreviewModelUnavailable: 'Could not load the model list; this session will use the default model.',
+      promptPreviewReasoning: 'Reasoning effort',
+      promptPreviewReasoningDefault: 'Default',
       copyCode: 'Copy code',
       copied: 'Copied',
       footnotes: 'Footnotes',
@@ -954,6 +972,15 @@ window.__ModuleLoader__.load({
       if (lowerName === 'task' || rawName.includes('任务')) return 'task'
       if (lowerName === 'req' || lowerName === 'requirement' || rawName.includes('需求')) return 'req'
       return ''
+    }
+
+    function buildTaskWorktreeBranch(issue) {
+      const rawId = String(issue?.serialNumber || issue?.id || '').trim()
+      if (!rawId) return ''
+      const normalizedId = rawId.replace(/^#(?=\d+$)/, 'issue-')
+      if (/^(feat|bug|hotfix)\//i.test(normalizedId)) return normalizedId
+      const prefix = workitemCategoryKind(issue) === 'bug' ? 'bug' : 'feat'
+      return `${prefix}/${normalizedId}`
     }
 
     function workitemTypeBadge(t, issue) {
@@ -1766,8 +1793,9 @@ window.__ModuleLoader__.load({
     }
 
     const DEFAULT_TASK_START_TEMPLATE = [
-      '/grill-with-docs 请按 Matt Pocock Skills 流程处理这张任务。',
-      '先阅读 README、GLOSSARY.md、docs/adr/ 与 .scratch/ 现有产物，并按入口路由选择：仓库未初始化先 /setup-matt-pocock-skills（每仓库一次）；方向模糊或跨多会话先 /wayfinder；外部零散需求先 /triage；诡异难查 Bug 先 /diagnosing-bugs；否则进入标准主流程。',
+      '/grill-with-docs 请按 Matt Pocock Skills 流程处理当前任务（{{serial}}）。',
+      '本会话只负责当前这一张任务，完成后即停止并汇报，不要自动领取或开启 .scratch/ 中的下一张任务。',
+      '先阅读 README、GLOSSARY.md、docs/adr/ 与 .scratch/ 现有产物，并按入口路由选择：仓库未初始化先 /setup-matt-pocock-skills（每仓库一次）；方向模糊或跨多会话先 /wayfinder；外部零散需求先 /triage；诡异难查 Bug 先 /diagnosing-bugs；若 .scratch/ 中已存在本任务对应的 spec 与工单，则直接仅实现当前这一张工单（用 /implement，不要用 /implement-spec 连续执行其他工单）；否则进入标准规划与拆单流程。',
       '',
       '任务信息：',
       '{{meta}}',
@@ -1775,20 +1803,20 @@ window.__ModuleLoader__.load({
       '任务描述：',
       '{{description}}',
       '',
-      '本会话只做规划与拆单；完成标准是术语/ADR 已沉淀、未决设计问题已用 /prototype 关闭、spec 与 tickets 已落盘，并输出可直接粘贴到新会话的启动语。',
+      '若本会话进入规划与拆单阶段，完成标准是术语/ADR 已沉淀、未决设计问题已用 /prototype 关闭、spec 与 tickets 已落盘，并输出可直接粘贴到新会话的启动语：',
       '1. 用大白话逐个确认业务边界、交互细节和风险点；决策写入 GLOSSARY.md 与 docs/adr/。复杂 UI 或状态模型拿不准时可先 /prototype；需要独立目录/会话时用 /handoff 往返，只带回结论与 prototype/<name> 分支引用。',
       '2. 收口后执行 /to-spec：Spec 只保存到本地 .scratch/<feature-slug>/spec.md，不在外部任务系统建父任务。',
       '3. Spec 后复核：若仍有只能靠运行代码回答的 UI/状态模型问题，先 /prototype 关闭并把答案写回 spec；没有未决问题再继续。',
       '4. 执行 /to-tickets：把 Spec 拆成按依赖排序的扁平工单，每个工单可在单次会话内完成并带验收标准；先列清单确认粒度与依赖，确认后创建平级独立任务并同步 .scratch/。',
-      '5. 输出新会话启动语：优先 /implement-spec 读取 .scratch/<feature-slug>/spec.md 与全部工单；单票精控用 /implement <ticket>。启动语需要求 TDD、跑通 typecheck/lint/test/build、完成 /code-review，收尾在编码会话执行 /retro。',
+      '5. 输出新会话启动语：每张工单单独开会话，默认用 /implement <ticket> 只实现对应这一张工单（不要使用 /implement-spec 自动继续执行下一张工单）。启动语需要求 TDD、跑通 typecheck/lint/test/build、完成 /code-review，收尾在编码会话执行 /retro，完成后即停止并汇报，等待人工确认。',
     ].join('\n')
 
     const DEFAULT_TASK_CONTINUE_TEMPLATE = [
-      '请按 Matt Pocock Skills 流程继续这张进行中任务。先检查 git 状态、当前分支、已有提交与未完成改动，并读取 .scratch/ 下的 spec.md 与工单，判断当前阶段后再行动：',
+      '请按 Matt Pocock Skills 流程继续当前这张进行中任务（{{serial}}）。本会话只负责当前这一张任务，完成后立即停止并汇报，不要自动领取或开启 .scratch/ 中的下一张任务。先检查 git 状态、当前分支、已有提交与未完成改动，并读取 .scratch/ 下的 spec.md 与当前任务对应工单，判断当前阶段后再行动：',
       '',
-      '- 已有 spec+tickets 且实现未完成：本会话作为编码会话，按 blocking edges 领取工单，用 /implement 或 /implement-spec；每票 TDD，跑通 typecheck/lint/test/build，完成 /code-review。',
-      '- 实现已完成待收尾：核对门禁全绿，执行 /retro，总结改动、验证结果与建议的合并/tag。',
-      '- 缺 spec/tickets 或 spec 仍有未决设计问题：需求不清先 /grill-with-docs，收口后 /to-spec（只写 .scratch/<feature-slug>/spec.md）；未决 UI/状态模型问题先 /prototype（必要时 /handoff 往返）并写回 spec，再 /to-tickets，产出后输出新会话启动语。',
+      '- 已有 spec+tickets 且当前任务实现未完成：本会话作为当前工单的编码会话，仅使用 /implement 实现当前这一张工单（不要使用 /implement-spec 连续执行其他工单）；完成 TDD、跑通 typecheck/lint/test/build 并完成 /code-review，完成后即停止并汇报，等待人工确认，不要自动开启下一张任务。',
+      '- 当前任务实现已完成待收尾：核对门禁全绿，执行 /retro，总结当前任务的改动、验证结果与建议的合并/tag，完成后停止，不要继续开启下一张任务。',
+      '- 缺 spec/tickets 或 spec 仍有未决设计问题：需求不清先 /grill-with-docs，收口后 /to-spec（只写 .scratch/<feature-slug>/spec.md）；未决 UI/状态模型问题先 /prototype（必要时 /handoff 往返）并写回 spec，再 /to-tickets，产出后输出按单票 /implement 执行的新会话启动语。',
       '',
       '任务信息：',
       '{{meta}}',
@@ -1842,7 +1870,243 @@ window.__ModuleLoader__.load({
       )
     }
 
-    async function launchTaskSkillSession(sessionRemote, uiWorkspace, { workspaceId, sessionId: initialSessionId = '', prompt }) {
+    function canSelectSessionModel(sessionRemote) {
+      return Boolean(sessionRemote && typeof sessionRemote.selectModel === 'function')
+    }
+
+    /** Encode provider + model as one collision-free dropdown option value. */
+    function encodeModelOptionValue(provider, model) {
+      return JSON.stringify([provider, model])
+    }
+
+    function decodeModelOptionValue(raw) {
+      if (typeof raw !== 'string' || !raw) return null
+      try {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed) && typeof parsed[0] === 'string' && typeof parsed[1] === 'string') {
+          return { provider: parsed[0], model: parsed[1] }
+        }
+      } catch (_error) { /* Not a model option value. */ }
+      return null
+    }
+
+    /**
+     * Flatten the Host model catalog into dropdown options, keeping only
+     * providers the Host can currently route. Unknown or partial payloads
+     * degrade to an empty option list so the picker simply hides itself.
+     */
+    function normalizeModelCatalog(raw) {
+      const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+      const groups = Array.isArray(source.groups) ? source.groups : []
+      const routable = new Set(Array.isArray(source.routableProviders) ? source.routableProviders : [])
+      const options = []
+      for (const group of groups) {
+        if (!group || typeof group.id !== 'string' || !group.id) continue
+        if (routable.size > 0 && !routable.has(group.id)) continue
+        const models = Array.isArray(group.models) ? group.models : []
+        for (const model of models) {
+          if (!model || typeof model.id !== 'string' || !model.id) continue
+          const efforts = Array.isArray(model.reasoning?.efforts)
+            ? model.reasoning.efforts
+              .filter(effort => effort && typeof effort.id === 'string' && effort.id)
+              .map(effort => ({ id: effort.id, name: effort.name || effort.id }))
+            : []
+          options.push({
+            value: encodeModelOptionValue(group.id, model.id),
+            provider: group.id,
+            model: model.id,
+            label: `${group.name || group.id} / ${model.name || model.id}`,
+            efforts,
+          })
+        }
+      }
+      const failures = (Array.isArray(source.failures) ? source.failures : [])
+        .map(failure => failure?.id)
+        .filter(id => typeof id === 'string' && id)
+      let defaultLabel = ''
+      const fallback = source.default && typeof source.default === 'object' ? source.default : null
+      if (fallback && typeof fallback.provider === 'string' && typeof fallback.model === 'string') {
+        const group = groups.find(item => item?.id === fallback.provider)
+        const models = group && Array.isArray(group.models) ? group.models : []
+        const model = models.find(item => item?.id === fallback.model)
+        defaultLabel = model?.name || fallback.model
+      }
+      return { options, failures, defaultLabel }
+    }
+
+    /**
+     * Validate a pending selection against the loaded catalog. A selection whose
+     * provider failed to load cannot be validated and is kept as-is; a selection
+     * whose provider loaded but no longer lists the model falls back to the
+     * session default instead of failing the whole send on the Host.
+     */
+    function resolveEffectiveModelSelection(catalog, selection) {
+      if (!selection || typeof selection !== 'object') return null
+      const provider = typeof selection.provider === 'string' ? selection.provider : ''
+      const model = typeof selection.model === 'string' ? selection.model : ''
+      if (!provider || !model) return null
+      if (!catalog) {
+        return selection.reasoningEffort
+          ? { provider, model, reasoningEffort: selection.reasoningEffort }
+          : { provider, model }
+      }
+      const match = catalog.options.find(option => option.provider === provider && option.model === model)
+      if (!match) {
+        return catalog.failures.includes(provider) ? { provider, model } : null
+      }
+      const effort = typeof selection.reasoningEffort === 'string' && selection.reasoningEffort
+        && match.efforts.some(item => item.id === selection.reasoningEffort)
+        ? selection.reasoningEffort
+        : ''
+      return effort ? { provider, model, reasoningEffort: effort } : { provider, model }
+    }
+
+    /** Fetch the Host model catalog while the preview dialog is open. */
+    function useSessionModelCatalog(sessionRemote, active) {
+      const [state, setState] = React.useState({ status: 'idle', catalog: null })
+      React.useEffect(() => {
+        if (!active) {
+          setState({ status: 'idle', catalog: null })
+          return undefined
+        }
+        if (!sessionRemote || typeof sessionRemote.modelCatalog !== 'function') {
+          setState({ status: 'unsupported', catalog: null })
+          return undefined
+        }
+        let cancelled = false
+        setState({ status: 'loading', catalog: null })
+        Promise.resolve()
+          .then(() => sessionRemote.modelCatalog())
+          .then((result) => {
+            if (cancelled) return
+            setState({ status: 'ready', catalog: normalizeModelCatalog(remoteValue(result)) })
+          })
+          .catch(() => {
+            if (!cancelled) setState({ status: 'error', catalog: null })
+          })
+        return () => { cancelled = true }
+      }, [sessionRemote, active])
+      return state
+    }
+
+    /**
+     * Model picker row for the confirm-prompt preview. Renders nothing when the
+     * Host cannot list or select models, so older environments keep the exact
+     * previous dialog layout.
+     */
+    function renderSessionModelPicker({ t, catalogState, selection, onChange }) {
+      const status = catalogState?.status || 'idle'
+      if (status === 'idle' || status === 'unsupported') return null
+      if (status === 'error') {
+        return h('p', { className: `${CN}__hint`, 'data-role': 'model-picker-unavailable' }, t('promptPreviewModelUnavailable'))
+      }
+      const loading = status === 'loading'
+      const catalog = catalogState?.catalog || { options: [], failures: [], defaultLabel: '' }
+      if (!loading && catalog.options.length === 0) return null
+      const effective = loading ? selection : resolveEffectiveModelSelection(catalog, selection)
+      const currentValue = effective ? encodeModelOptionValue(effective.provider, effective.model) : '@default'
+      const defaultLabel = catalog.defaultLabel
+        ? `${t('promptPreviewModelDefault')}（${catalog.defaultLabel}）`
+        : t('promptPreviewModelDefault')
+      const options = loading
+        ? [{ value: '@default', label: t('promptPreviewModelLoading') }]
+        : [{ value: '@default', label: defaultLabel }, ...catalog.options.map(option => ({ value: option.value, label: option.label }))]
+      const matched = !loading && effective
+        ? catalog.options.find(option => option.provider === effective.provider && option.model === effective.model)
+        : null
+      const effortOptions = matched && matched.efforts.length > 0
+        ? [
+            { value: '@default', label: t('promptPreviewReasoningDefault') },
+            ...matched.efforts.map(effort => ({ value: effort.id, label: effort.name })),
+          ]
+        : null
+
+      const row = [
+        h('span', { key: 'model-label', className: `${CN}__modelPickerLabel` }, t('promptPreviewModel')),
+        h(NativeSelect, {
+          key: 'model-select',
+          value: loading ? '@default' : currentValue,
+          options,
+          onChange: (nextValue) => {
+            if (typeof onChange !== 'function') return
+            const decoded = decodeModelOptionValue(nextValue)
+            onChange(decoded ? { provider: decoded.provider, model: decoded.model } : null)
+          },
+          disabled: loading,
+          ariaLabel: t('promptPreviewModel'),
+          className: `${CN}__modelSelect`,
+        }),
+      ]
+      if (effortOptions) {
+        row.push(
+          h('span', { key: 'effort-label', className: `${CN}__modelPickerLabel` }, t('promptPreviewReasoning')),
+          h(NativeSelect, {
+            key: 'effort-select',
+            value: effective?.reasoningEffort || '@default',
+            options: effortOptions,
+            onChange: (nextEffort) => {
+              if (typeof onChange !== 'function' || !effective) return
+              const chosen = nextEffort && nextEffort !== '@default' ? nextEffort : ''
+              onChange(chosen
+                ? { provider: effective.provider, model: effective.model, reasoningEffort: chosen }
+                : { provider: effective.provider, model: effective.model })
+            },
+            ariaLabel: t('promptPreviewReasoning'),
+            className: `${CN}__effortSelect`,
+          }),
+        )
+      }
+      return h('div', { className: `${CN}__modelPicker`, 'data-role': 'model-picker' }, row)
+    }
+
+    /** Shared confirm-prompt editor: hint, model picker row, and the editable draft. */
+    function renderConfirmPromptSection({ t, promptDraft, onPromptDraftChange, catalogState, sessionModel, onSessionModelChange }) {
+      return h('div', { className: `${CN}__promptPreview` },
+        h('p', { className: `${CN}__hint` }, t('promptPreviewHint')),
+        renderSessionModelPicker({
+          t,
+          catalogState,
+          selection: sessionModel,
+          onChange: onSessionModelChange,
+        }),
+        h('textarea', {
+          className: `${CN}__promptTextarea`,
+          rows: 16,
+          value: promptDraft,
+          'aria-label': t('promptSettingsTemplateLabel'),
+          onChange: event => onPromptDraftChange?.(event.target.value),
+        }),
+      )
+    }
+
+    /** Shared footer buttons for the confirm-prompt state of both clone modals. */
+    function buildConfirmPromptFooter({ t, promptDraft, onClose, onSkipSend, onConfirmSend }) {
+      return [
+        h('button', {
+          key: 'cancel',
+          type: 'button',
+          className: `${CN}__button`,
+          onClick: onClose,
+        }, t('cancel')),
+        h('button', {
+          key: 'skip',
+          type: 'button',
+          className: `${CN}__button`,
+          'data-action': 'skip-send-prompt',
+          onClick: onSkipSend,
+        }, t('promptPreviewSkip')),
+        h('button', {
+          key: 'send',
+          type: 'button',
+          className: `${CN}__button ${CN}__buttonPrimary`,
+          'data-action': 'confirm-send-prompt',
+          disabled: !promptDraft.trim(),
+          onClick: onConfirmSend,
+        }, t('promptPreviewSend')),
+      ]
+    }
+
+    async function launchTaskSkillSession(sessionRemote, uiWorkspace, { workspaceId, sessionId: initialSessionId = '', prompt, modelSelection = null }) {
       let sessionId = typeof initialSessionId === 'string' ? initialSessionId : ''
       if (!sessionId) {
         const created = remoteValue(await sessionRemote.create({ workspaceId }))
@@ -1854,6 +2118,14 @@ window.__ModuleLoader__.load({
             try { await focusFn.call(uiWorkspace, sessionId) } catch (_error) { /* Best-effort UI focus. */ }
           }
         }
+      }
+      if (modelSelection && canSelectSessionModel(sessionRemote)) {
+        remoteValue(await sessionRemote.selectModel({
+          sessionId,
+          provider: modelSelection.provider,
+          model: modelSelection.model,
+          ...(modelSelection.reasoningEffort ? { reasoningEffort: modelSelection.reasoningEffort } : {}),
+        }))
       }
       const text = String(prompt || '').trim()
       if (text) {
@@ -2124,13 +2396,15 @@ window.__ModuleLoader__.load({
       ))
     }
 
-    function cloneResultBadge(t, status) {
-      if (status === 'cloned') return { label: t('cloneStatusCloned'), className: `${CN}__issueBadgeDone` }
-      if (status === 'exists') return { label: t('cloneStatusExists'), className: `${CN}__issueBadgeActive` }
+    function cloneResultBadge(t, item) {
+      if (item?.worktree && item?.worktreeCreated) return { label: t('cloneStatusWorktreeCreated'), className: `${CN}__issueBadgeDone` }
+      if (item?.worktree && item?.worktreeReused) return { label: t('cloneStatusWorktreeReused'), className: `${CN}__issueBadgeActive` }
+      if (item?.status === 'cloned') return { label: t('cloneStatusCloned'), className: `${CN}__issueBadgeDone` }
+      if (item?.status === 'exists') return { label: t('cloneStatusExists'), className: `${CN}__issueBadgeActive` }
       return { label: t('cloneStatusFailed'), className: `${CN}__issueBadgeTypeBug` }
     }
 
-    function TaskCloneModal({ t, platform, cloneState, onClose, onRetry, onPromptDraftChange, onConfirmSend, onSkipSend }) {
+    function TaskCloneModal({ t, platform, cloneState, onClose, onRetry, onPromptDraftChange, onConfirmSend, onSkipSend, modelCatalogState, sessionModel, onSessionModelChange }) {
       const open = cloneState.status !== 'idle'
       if (!open) return null
 
@@ -2147,29 +2421,7 @@ window.__ModuleLoader__.load({
       const promptDraft = typeof cloneState.promptDraft === 'string' ? cloneState.promptDraft : ''
 
       const footer = isConfirmPrompt
-        ? [
-            h('button', {
-              key: 'cancel',
-              type: 'button',
-              className: `${CN}__button`,
-              onClick: onClose,
-            }, t('cancel')),
-            h('button', {
-              key: 'skip',
-              type: 'button',
-              className: `${CN}__button`,
-              'data-action': 'skip-send-prompt',
-              onClick: onSkipSend,
-            }, t('promptPreviewSkip')),
-            h('button', {
-              key: 'send',
-              type: 'button',
-              className: `${CN}__button ${CN}__buttonPrimary`,
-              'data-action': 'confirm-send-prompt',
-              disabled: !promptDraft.trim(),
-              onClick: onConfirmSend,
-            }, t('promptPreviewSend')),
-          ]
+        ? buildConfirmPromptFooter({ t, promptDraft, onClose, onSkipSend, onConfirmSend })
         : [
             (cloneState.status === 'error' || (cloneState.status === 'done' && hasFailure)) && h('button', {
               key: 'retry',
@@ -2198,16 +2450,14 @@ window.__ModuleLoader__.load({
         cloneState.status === 'loading' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneLoading')),
         cloneState.status === 'opening-workspace' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneOpeningWorkspace')),
         cloneState.status === 'starting-agent' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneStartingAgent')),
-        isConfirmPrompt && h('div', { className: `${CN}__promptPreview` },
-          h('p', { className: `${CN}__hint` }, t('promptPreviewHint')),
-          h('textarea', {
-            className: `${CN}__promptTextarea`,
-            rows: 16,
-            value: promptDraft,
-            'aria-label': t('promptSettingsTemplateLabel'),
-            onChange: event => onPromptDraftChange?.(event.target.value),
-          }),
-        ),
+        isConfirmPrompt && renderConfirmPromptSection({
+          t,
+          promptDraft,
+          onPromptDraftChange,
+          catalogState: modelCatalogState,
+          sessionModel,
+          onSessionModelChange,
+        }),
         cloneState.status === 'empty' && h('div', { className: `${CN}__cloneEmpty`, role: 'alert' },
           h('p', { className: `${CN}__warning` }, t('cloneNoRepos')),
           externalLink && h('a', {
@@ -2226,12 +2476,15 @@ window.__ModuleLoader__.load({
           }, hasFailure ? t('clonePartialFailure') : t('cloneAllSuccess')),
           cloneState.error && h('p', { className: `${CN}__error`, role: 'alert' }, cloneState.error),
           h('ul', { className: `${CN}__cloneList` }, results.map((item, idx) => {
-            const badge = cloneResultBadge(t, item.status)
+            const badge = cloneResultBadge(t, item)
+            const baseBranch = item.baseBranch || item.baseRef || ''
+            const branchText = item.branch ? (baseBranch ? `${baseBranch} → ${item.branch}` : item.branch) : ''
             return h('li', { key: `${item.targetDir || item.name}-${idx}`, className: `${CN}__cloneItem` },
               h('div', { className: `${CN}__cloneItemTop` },
                 h('span', { className: `${CN}__cloneRepoName` }, item.name || item.path),
                 h('span', { className: `${CN}__issueBadge ${badge.className}`.trim() }, badge.label),
               ),
+              branchText && h('div', { className: `${CN}__clonePath` }, `${t('cloneBranchInfo')}：${branchText}`),
               item.targetDir && h('div', { className: `${CN}__clonePath` }, item.targetDir),
               item.error && h('div', { className: `${CN}__cloneItemError` }, item.error),
             )
@@ -2305,6 +2558,8 @@ window.__ModuleLoader__.load({
         results: [],
         error: '',
       })
+      const [sessionModel, setSessionModel] = React.useState(null)
+      const modelCatalogState = useSessionModelCatalog(sessionRemote, cloneState.status === 'confirm-prompt')
       const sentinelRef = React.useRef(null)
       const loadMoreControllerRef = React.useRef(null)
       const countControllerRef = React.useRef(null)
@@ -2521,7 +2776,7 @@ window.__ModuleLoader__.load({
       }, [hasMore, loading, loadingMore, loadMoreError, loadMore])
 
       const finalizeTaskWorkspaceAndPrompt = React.useCallback(async ({
-        controller, issue, actionKind, baseDir, results, workspaceId, sendPrompt, promptText,
+        controller, issue, actionKind, baseDir, results, workspaceId, sendPrompt, promptText, modelSelection = null,
       }) => {
         const hasConnectAndOpen = Boolean(
           sendPrompt
@@ -2551,6 +2806,7 @@ window.__ModuleLoader__.load({
                 workspaceId,
                 sessionId,
                 prompt: promptText,
+                modelSelection,
               })
             } catch (skillError) {
               if (controller.signal.aborted) return
@@ -2600,6 +2856,18 @@ window.__ModuleLoader__.load({
             }
           }
           if (controller.signal.aborted) return
+          if (!sendPrompt && modelSelection && openedSessionId && canSelectSessionModel(sessionRemote)) {
+            // The user only opens the workspace, but the picked model should still
+            // apply to the session it lands on. Best-effort: the workspace is open.
+            try {
+              remoteValue(await sessionRemote.selectModel({
+                sessionId: openedSessionId,
+                provider: modelSelection.provider,
+                model: modelSelection.model,
+                ...(modelSelection.reasoningEffort ? { reasoningEffort: modelSelection.reasoningEffort } : {}),
+              }))
+            } catch (_error) { /* Best-effort model selection after the workspace opened. */ }
+          }
           if (sendPrompt && workspaceId) {
             if (!canLaunchSkillSession) {
               if (cloneControllerRef.current === controller) cloneControllerRef.current = null
@@ -2626,6 +2894,7 @@ window.__ModuleLoader__.load({
                 workspaceId,
                 sessionId: openedSessionId,
                 prompt: promptText,
+                modelSelection,
               })
             } catch (skillError) {
               if (controller.signal.aborted) return
@@ -2690,6 +2959,7 @@ window.__ModuleLoader__.load({
           accountId: account.id,
           organizationId: orgId,
           issueId: issue.id,
+          worktreeBranch: buildTaskWorktreeBranch(issue),
         }, controller.signal).then(async (result) => {
           if (controller.signal.aborted) return
           const results = Array.isArray(result?.results) ? result.results : []
@@ -2775,6 +3045,10 @@ window.__ModuleLoader__.load({
                 workspaceId: primaryWorkspace?.workspaceId || '',
                 sendPrompt: shouldAutoPrompt && Boolean(promptText.trim()),
                 promptText,
+                modelSelection: resolveEffectiveModelSelection(
+                  modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
+                  sessionModel,
+                ),
               })
               return
             } catch (workspaceError) {
@@ -2817,7 +3091,7 @@ window.__ModuleLoader__.load({
             error: message,
           })
         })
-      }, [canLoad, canLaunchSkillSession, autoPrompt, finalizeTaskWorkspaceAndPrompt, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, uiWorkspace, account.id, account.platform, t])
+      }, [canLoad, canLaunchSkillSession, autoPrompt, finalizeTaskWorkspaceAndPrompt, modelCatalogState, sessionModel, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, uiWorkspace, account.id, account.platform, t])
 
       const confirmSendTaskPrompt = React.useCallback(() => {
         if (cloneState.status !== 'confirm-prompt' || !cloneState.workspaceId) return
@@ -2833,8 +3107,12 @@ window.__ModuleLoader__.load({
           workspaceId: cloneState.workspaceId,
           sendPrompt: Boolean(String(cloneState.promptDraft || '').trim()),
           promptText: String(cloneState.promptDraft || '').trim(),
+          modelSelection: resolveEffectiveModelSelection(
+            modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
+            sessionModel,
+          ),
         })
-      }, [cloneState, finalizeTaskWorkspaceAndPrompt])
+      }, [cloneState, finalizeTaskWorkspaceAndPrompt, modelCatalogState, sessionModel])
 
       const skipSendTaskPrompt = React.useCallback(() => {
         if (cloneState.status !== 'confirm-prompt' || !cloneState.workspaceId) return
@@ -2850,8 +3128,12 @@ window.__ModuleLoader__.load({
           workspaceId: cloneState.workspaceId,
           sendPrompt: false,
           promptText: '',
+          modelSelection: resolveEffectiveModelSelection(
+            modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
+            sessionModel,
+          ),
         })
-      }, [cloneState, finalizeTaskWorkspaceAndPrompt])
+      }, [cloneState, finalizeTaskWorkspaceAndPrompt, modelCatalogState, sessionModel])
 
       const updateTaskPromptDraft = React.useCallback((nextText) => {
         setCloneState(previous => (previous.status === 'confirm-prompt'
@@ -2863,6 +3145,7 @@ window.__ModuleLoader__.load({
         handingOffRef.current = false
         cloneControllerRef.current?.abort()
         cloneControllerRef.current = null
+        setSessionModel(null)
         setCloneState({
           status: 'idle',
           issue: null,
@@ -3020,6 +3303,9 @@ window.__ModuleLoader__.load({
           onPromptDraftChange: updateTaskPromptDraft,
           onConfirmSend: confirmSendTaskPrompt,
           onSkipSend: skipSendTaskPrompt,
+          modelCatalogState,
+          sessionModel,
+          onSessionModelChange: setSessionModel,
         }),
       )
     }
@@ -3248,7 +3534,7 @@ window.__ModuleLoader__.load({
             : (primaryResult?.status === 'exists' ? t('repoCloneExists') : t('repoCloneSuccess'))),
           cloneState.error && h('p', { className: `${CN}__error`, role: 'alert' }, cloneState.error),
           h('ul', { className: `${CN}__cloneList` }, results.map((item, idx) => {
-            const badge = cloneResultBadge(t, item.status)
+            const badge = cloneResultBadge(t, item)
             return h('li', { key: `${item.targetDir || item.name}-${idx}`, className: `${CN}__cloneItem` },
               h('div', { className: `${CN}__cloneItemTop` },
                 h('span', { className: `${CN}__cloneRepoName` }, item.name || item.path),
@@ -3770,7 +4056,7 @@ window.__ModuleLoader__.load({
       ))
     }
 
-    function PrStartModal({ t, platform, cloneState, onClose, onRetry, onPromptDraftChange, onConfirmSend, onSkipSend }) {
+    function PrStartModal({ t, platform, cloneState, onClose, onRetry, onPromptDraftChange, onConfirmSend, onSkipSend, modelCatalogState, sessionModel, onSessionModelChange }) {
       const open = cloneState.status !== 'idle'
       if (!open) return null
 
@@ -3784,29 +4070,7 @@ window.__ModuleLoader__.load({
       const promptDraft = typeof cloneState.promptDraft === 'string' ? cloneState.promptDraft : ''
 
       const footer = isConfirmPrompt
-        ? [
-            h('button', {
-              key: 'cancel',
-              type: 'button',
-              className: `${CN}__button`,
-              onClick: onClose,
-            }, t('cancel')),
-            h('button', {
-              key: 'skip',
-              type: 'button',
-              className: `${CN}__button`,
-              'data-action': 'skip-send-prompt',
-              onClick: onSkipSend,
-            }, t('promptPreviewSkip')),
-            h('button', {
-              key: 'send',
-              type: 'button',
-              className: `${CN}__button ${CN}__buttonPrimary`,
-              'data-action': 'confirm-send-prompt',
-              disabled: !promptDraft.trim(),
-              onClick: onConfirmSend,
-            }, t('promptPreviewSend')),
-          ]
+        ? buildConfirmPromptFooter({ t, promptDraft, onClose, onSkipSend, onConfirmSend })
         : [
             (cloneState.status === 'error' || (cloneState.status === 'done' && hasFailure)) && h('button', {
               key: 'retry',
@@ -3835,16 +4099,14 @@ window.__ModuleLoader__.load({
         cloneState.status === 'loading' && h('p', { className: `${CN}__status`, role: 'status' }, t('prStartLoading')),
         cloneState.status === 'opening-workspace' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneOpeningWorkspace')),
         cloneState.status === 'starting-agent' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneStartingAgent')),
-        isConfirmPrompt && h('div', { className: `${CN}__promptPreview` },
-          h('p', { className: `${CN}__hint` }, t('promptPreviewHint')),
-          h('textarea', {
-            className: `${CN}__promptTextarea`,
-            rows: 16,
-            value: promptDraft,
-            'aria-label': t('promptSettingsTemplateLabel'),
-            onChange: event => onPromptDraftChange?.(event.target.value),
-          }),
-        ),
+        isConfirmPrompt && renderConfirmPromptSection({
+          t,
+          promptDraft,
+          onPromptDraftChange,
+          catalogState: modelCatalogState,
+          sessionModel,
+          onSessionModelChange,
+        }),
         cloneState.status === 'empty' && h('div', { className: `${CN}__cloneEmpty`, role: 'alert' },
           h('p', { className: `${CN}__warning` }, t('repoCloneNotFound')),
           externalLink && h('a', {
@@ -3863,7 +4125,7 @@ window.__ModuleLoader__.load({
           }, hasFailure ? t('clonePartialFailure') : t('cloneAllSuccess')),
           cloneState.error && h('p', { className: `${CN}__error`, role: 'alert' }, cloneState.error),
           h('ul', { className: `${CN}__cloneList` }, results.map((item, idx) => {
-            const badge = cloneResultBadge(t, item.status)
+            const badge = cloneResultBadge(t, item)
             return h('li', { key: `${item.targetDir || item.name}-${idx}`, className: `${CN}__cloneItem` },
               h('div', { className: `${CN}__cloneItemTop` },
                 h('span', { className: `${CN}__cloneRepoName` }, item.name || item.path),
@@ -4005,6 +4267,8 @@ window.__ModuleLoader__.load({
         results: [],
         error: '',
       })
+      const [sessionModel, setSessionModel] = React.useState(null)
+      const modelCatalogState = useSessionModelCatalog(sessionRemote, cloneState.status === 'confirm-prompt')
       const sentinelRef = React.useRef(null)
       const loadMoreControllerRef = React.useRef(null)
       const cloneControllerRef = React.useRef(null)
@@ -4197,7 +4461,7 @@ window.__ModuleLoader__.load({
       }, [hasMore, loading, loadingMore, loadMoreError, loadMore])
 
       const finalizePrWorkspaceAndPrompt = React.useCallback(async ({
-        controller, pr, baseDir, results, workspaceId, sendPrompt, promptText,
+        controller, pr, baseDir, results, workspaceId, sendPrompt, promptText, modelSelection = null,
       }) => {
         const hasConnectAndOpen = Boolean(
           sendPrompt
@@ -4226,6 +4490,7 @@ window.__ModuleLoader__.load({
                 workspaceId,
                 sessionId,
                 prompt: promptText,
+                modelSelection,
               })
             } catch (skillError) {
               if (controller.signal.aborted) return
@@ -4273,6 +4538,18 @@ window.__ModuleLoader__.load({
             }
           }
           if (controller.signal.aborted) return
+          if (!sendPrompt && modelSelection && openedSessionId && canSelectSessionModel(sessionRemote)) {
+            // The user only opens the workspace, but the picked model should still
+            // apply to the session it lands on. Best-effort: the workspace is open.
+            try {
+              remoteValue(await sessionRemote.selectModel({
+                sessionId: openedSessionId,
+                provider: modelSelection.provider,
+                model: modelSelection.model,
+                ...(modelSelection.reasoningEffort ? { reasoningEffort: modelSelection.reasoningEffort } : {}),
+              }))
+            } catch (_error) { /* Best-effort model selection after the workspace opened. */ }
+          }
           if (sendPrompt && workspaceId) {
             if (!canLaunchSkillSession) {
               if (cloneControllerRef.current === controller) cloneControllerRef.current = null
@@ -4297,6 +4574,7 @@ window.__ModuleLoader__.load({
                 workspaceId,
                 sessionId: openedSessionId,
                 prompt: promptText,
+                modelSelection,
               })
             } catch (skillError) {
               if (controller.signal.aborted) return
@@ -4452,6 +4730,10 @@ window.__ModuleLoader__.load({
                 workspaceId: primaryWorkspace?.workspaceId || '',
                 sendPrompt: shouldAutoPrompt && Boolean(promptText.trim()),
                 promptText,
+                modelSelection: resolveEffectiveModelSelection(
+                  modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
+                  sessionModel,
+                ),
               })
               return
             } catch (workspaceError) {
@@ -4491,7 +4773,7 @@ window.__ModuleLoader__.load({
             error: message,
           })
         })
-      }, [canLoad, canLaunchSkillSession, autoPrompt, finalizePrWorkspaceAndPrompt, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, uiWorkspace, account.id, account.platform, t])
+      }, [canLoad, canLaunchSkillSession, autoPrompt, finalizePrWorkspaceAndPrompt, modelCatalogState, sessionModel, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, uiWorkspace, account.id, account.platform, t])
 
       const confirmSendPrPrompt = React.useCallback(() => {
         if (cloneState.status !== 'confirm-prompt' || !cloneState.workspaceId) return
@@ -4506,8 +4788,12 @@ window.__ModuleLoader__.load({
           workspaceId: cloneState.workspaceId,
           sendPrompt: Boolean(String(cloneState.promptDraft || '').trim()),
           promptText: String(cloneState.promptDraft || '').trim(),
+          modelSelection: resolveEffectiveModelSelection(
+            modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
+            sessionModel,
+          ),
         })
-      }, [cloneState, finalizePrWorkspaceAndPrompt])
+      }, [cloneState, finalizePrWorkspaceAndPrompt, modelCatalogState, sessionModel])
 
       const skipSendPrPrompt = React.useCallback(() => {
         if (cloneState.status !== 'confirm-prompt' || !cloneState.workspaceId) return
@@ -4522,8 +4808,12 @@ window.__ModuleLoader__.load({
           workspaceId: cloneState.workspaceId,
           sendPrompt: false,
           promptText: '',
+          modelSelection: resolveEffectiveModelSelection(
+            modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
+            sessionModel,
+          ),
         })
-      }, [cloneState, finalizePrWorkspaceAndPrompt])
+      }, [cloneState, finalizePrWorkspaceAndPrompt, modelCatalogState, sessionModel])
 
       const updatePrPromptDraft = React.useCallback((nextText) => {
         setCloneState(previous => (previous.status === 'confirm-prompt'
@@ -4535,6 +4825,7 @@ window.__ModuleLoader__.load({
         handingOffRef.current = false
         cloneControllerRef.current?.abort()
         cloneControllerRef.current = null
+        setSessionModel(null)
         setCloneState({
           status: 'idle',
           pr: null,
@@ -4721,6 +5012,9 @@ window.__ModuleLoader__.load({
         onPromptDraftChange: updatePrPromptDraft,
         onConfirmSend: confirmSendPrPrompt,
         onSkipSend: skipSendPrPrompt,
+        modelCatalogState,
+        sessionModel,
+        onSessionModelChange: setSessionModel,
       }))
     }
 
@@ -5528,6 +5822,10 @@ window.__ModuleLoader__.load({
 .${CN}__cloneModalConfirm .${CN}__promptPreview{flex:1;min-height:0}
 .${CN}__cloneModalConfirm .${CN}__promptTextarea{flex:1;min-height:320px}
 .${CN}__promptSettingsBody,.${CN}__promptPreview{display:flex;flex-direction:column;gap:12px}
+.${CN}__modelPicker{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3));border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
+.${CN}__modelPickerLabel{flex:none;font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
+.${CN}__modelPicker .${CN}__selectTrigger,.${CN}__modelPicker .${CN}__selectFallback{min-width:150px;max-width:250px;height:30px}
+.${CN}__modelPicker .${CN}__effortSelect{min-width:110px;max-width:170px}
 .${CN}__promptToggleGroup{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:10px;border:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3));background:var(--dsw-alias-bg-layer-1)}
 .${CN}__checkboxRow{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);cursor:pointer;user-select:none}
 .${CN}__checkboxRow input{margin:0;cursor:pointer}

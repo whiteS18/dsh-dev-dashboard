@@ -326,6 +326,7 @@ export function registerIssueRpc(ctx, config, apis = null, cloneService = create
           username: repoData?.user?.username || account.username,
           token,
           platform: account.platform,
+          worktreeBranch: optionalString(payload.worktreeBranch, 'worktreeBranch', 200) || issueId,
           signal,
         }))
       }

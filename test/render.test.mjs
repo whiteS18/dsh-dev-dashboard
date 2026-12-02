@@ -36,10 +36,11 @@ const zhDict = {
   relationAssigned: '负责人', relationParticipant: '参与人',
   actionStart: '开始', actionContinue: '继续', actionHandle: '处理',
   cloneModalTitleStart: '开始任务', cloneModalTitleContinue: '继续任务',
-  cloneLoading: '正在查询该任务关联的仓库并依次克隆到 ~/project…',
+  cloneLoading: '正在查询该任务关联的仓库，并以任务 ID 创建 git worktree…',
   cloneNoRepos: '该任务没有关联仓库，请先去关联。',
-  cloneTargetDir: '目标目录',
+  cloneTargetDir: '目标目录', cloneBranchInfo: '开发分支',
   cloneStatusCloned: '克隆成功', cloneStatusExists: '已存在，已跳过', cloneStatusFailed: '克隆失败',
+  cloneStatusWorktreeCreated: '已创建任务 worktree', cloneStatusWorktreeReused: '已复用任务 worktree',
   cloneAllSuccess: '关联仓库已准备就绪。',
   clonePartialFailure: '部分仓库克隆失败，请检查权限或本地目录后重试。',
   cloneError: '克隆关联仓库失败。',
@@ -119,6 +120,12 @@ const zhDict = {
   promptPreviewHint: '工作区已就绪。确认或修改以下消息后，将打开工作区、新建会话并发送给 AI：',
   promptPreviewSend: '确认发送',
   promptPreviewSkip: '跳过发送，仅打开工作区',
+  promptPreviewModel: '会话模型',
+  promptPreviewModelDefault: '默认模型',
+  promptPreviewModelLoading: '正在读取模型列表…',
+  promptPreviewModelUnavailable: '模型列表读取失败，本次会话将使用默认模型。',
+  promptPreviewReasoning: '推理强度',
+  promptPreviewReasoningDefault: '默认',
 }
 
 const source = await readFile(new URL('../dist/client.js', import.meta.url), 'utf8')
@@ -985,7 +992,17 @@ test('renders TaskCloneModal for empty repositories and multi-repo clone results
       actionKind: 'continue',
       baseDir: '/Users/tester/project',
       results: [
-        { name: 'repo-one', path: 'repo-one', targetDir: '/Users/tester/project/repo-one', status: 'cloned', error: '' },
+        {
+          name: 'repo-one',
+          path: 'repo-one',
+          targetDir: '/Users/tester/project/worktrees/repo-one/feat-issue-start',
+          status: 'cloned',
+          branch: 'feat/issue-start',
+          baseBranch: 'feature/base',
+          worktree: true,
+          worktreeCreated: true,
+          error: '',
+        },
         { name: 'repo-two', path: 'repo-two', targetDir: '/Users/tester/project/repo-two', status: 'exists', error: '' },
       ],
       error: '',
@@ -994,15 +1011,16 @@ test('renders TaskCloneModal for empty repositories and multi-repo clone results
   assert.ok(doneModal.text.includes('继续任务 · PROJ-10'))
   assert.ok(doneModal.text.includes('目标目录：/Users/tester/project'))
   assert.ok(doneModal.text.includes('repo-one'))
-  assert.ok(doneModal.text.includes('克隆成功'))
+  assert.ok(doneModal.text.includes('已创建任务 worktree'))
+  assert.ok(doneModal.text.includes('开发分支：feature/base → feat/issue-start'))
   assert.ok(doneModal.text.includes('repo-two'))
   assert.ok(doneModal.text.includes('已存在，已跳过'))
 })
 
 test('clicking Start or Continue selects the issue and triggers cloneRepos RPC', async () => {
   const rpcCalls = []
-  const startIssue = makeIssue({ id: 'issue-start', title: '待开始任务', statusStageId: '1' })
-  const continueIssue = makeIssue({ id: 'issue-continue', title: '进行中任务', statusStageId: '2' })
+  const startIssue = makeIssue({ id: 'issue-start', serialNumber: 'TASK-START', title: '待开始任务', statusStageId: '1' })
+  const continueIssue = makeIssue({ id: 'issue-continue', serialNumber: 'TASK-CONT', title: '进行中任务', statusStageId: '2', categoryId: 'Bug', workitemType: { id: 'bug', name: '缺陷' } })
 
   let definition
   const context = {
@@ -1232,7 +1250,9 @@ test('clicking Start or Continue selects the issue and triggers cloneRepos RPC',
   const promptText = promptRequest.content[0].text
   assert.match(promptText, /Matt Pocock Skills/)
   assert.match(promptText, /\.scratch\//)
-  assert.match(promptText, /\/implement-spec|\/implement/)
+  assert.match(promptText, /\/implement/)
+  assert.match(promptText, /不要使用 \/implement-spec/)
+  assert.match(promptText, /不要自动领取或开启/)
   assert.match(promptText, /\/prototype/)
   assert.match(promptText, /\/handoff/)
   assert.match(promptText, /\/retro/)
@@ -1249,9 +1269,9 @@ test('clicking Start or Continue selects the issue and triggers cloneRepos RPC',
 
   const cloneCalls = rpcCalls.filter(call => call.endpoint === 'cloneRepos')
   assert.deepEqual(JSON.parse(JSON.stringify(cloneCalls.map(call => call.payload))), [
-    { accountId: 'acc-1', organizationId: 'org-1', issueId: 'issue-start' },
-    { accountId: 'acc-1', organizationId: 'org-1', issueId: 'issue-continue' },
-    { accountId: 'acc-1', organizationId: 'org-1', issueId: 'issue-continue' },
+    { accountId: 'acc-1', organizationId: 'org-1', issueId: 'issue-start', worktreeBranch: 'feat/TASK-START' },
+    { accountId: 'acc-1', organizationId: 'org-1', issueId: 'issue-continue', worktreeBranch: 'bug/TASK-CONT' },
+    { accountId: 'acc-1', organizationId: 'org-1', issueId: 'issue-continue', worktreeBranch: 'bug/TASK-CONT' },
   ])
 })
 
@@ -2075,9 +2095,13 @@ test('confirm-prompt dialog uses enlarged modal layout with tall editable textar
   assert.match(textareaRuleMatch[1], /flex:1/)
   assert.match(textareaRuleMatch[1], /min-height:(?:3[2-9]|[4-9]\d)\d0?px/)
 
-  // The editable preview textareas render more rows than the compact settings editor.
+  // The editable preview textarea renders more rows than the compact settings
+  // editor. Both modals share one confirm-prompt section, so the row count
+  // appears once and each modal must reference the shared renderer.
   const previewRows = (source.match(/rows: 16,/g) || []).length
-  assert.ok(previewRows >= 2, 'both confirm previews must use the enlarged row count')
+  assert.ok(previewRows >= 1, 'confirm previews must use the enlarged row count')
+  const sharedSectionCount = (source.match(/isConfirmPrompt && renderConfirmPromptSection\(\{/g) || []).length
+  assert.equal(sharedSectionCount, 2, 'task and PR clone modals must both render the shared confirm-prompt section')
 })
 
 test('renders empty placeholder for Yunxiao empty rich-text JSON and converts rich-text HTML cleanly', () => {
@@ -2679,4 +2703,337 @@ test('sends task continue prompt reliably when DSH connects workspace or unmount
   ])
   assert.equal(failRes.cloneState.status, 'done')
   assert.ok(failRes.cloneState.error.includes('model unavailable'))
+})
+
+test('confirm-prompt preview can pick a session model applied before the prompt sends', async () => {
+  const startIssue = makeIssue({ id: 'issue-m', title: '模型任务A', serialNumber: 'T-M1', statusStageId: '1' })
+
+  const catalogPayload = {
+    default: { provider: 'deepseek', model: 'deepseek-chat' },
+    routableProviders: ['deepseek', 'moonshot'],
+    groups: [
+      {
+        id: 'deepseek', name: 'DeepSeek',
+        models: [
+          { id: 'deepseek-chat', name: 'DeepSeek Chat' },
+          {
+            id: 'deepseek-reasoner', name: 'DeepSeek Reasoner',
+            reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+          },
+        ],
+      },
+      { id: 'moonshot', name: 'Moonshot', models: [{ id: 'kimi-k2', name: 'Kimi K2' }] },
+    ],
+    failures: [],
+  }
+
+  async function runScenario({
+    withModelApi = true,
+    selectModelError = '',
+    confirmAction = 'send',
+    pickModelValue = '',
+    pickEffort = '',
+    openSessionId = '',
+  }) {
+    let definition
+    const context = {
+      window: {
+        __ModuleLoader__: { load(value) { definition = value } },
+        innerHeight: 800,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      console, AbortController, Intl, Date, URL,
+    }
+    vm.runInNewContext(source, context)
+
+    const stateSlots = []
+    const refSlots = []
+    const effectSlots = []
+    let stateIdx = 0
+    let refIdx = 0
+    let effectIdx = 0
+    let pendingEffects = []
+    let latestTree = null
+    let scheduled = false
+    function scheduleRerender() {
+      if (scheduled) return
+      scheduled = true
+      queueMicrotask(() => { scheduled = false; rerender() })
+    }
+    const React = {
+      createElement(type, props, ...children) { return { type, props: props || {}, children } },
+      useState(initial) {
+        const idx = stateIdx++
+        if (!(idx in stateSlots)) stateSlots[idx] = typeof initial === 'function' ? initial() : initial
+        const setState = (updater) => {
+          stateSlots[idx] = typeof updater === 'function' ? updater(stateSlots[idx]) : updater
+          scheduleRerender()
+        }
+        return [stateSlots[idx], setState]
+      },
+      useRef(initial) {
+        const idx = refIdx++
+        if (!(idx in refSlots)) refSlots[idx] = { current: initial }
+        return refSlots[idx]
+      },
+      useCallback(fn) { return fn },
+      useEffect(effect, deps) {
+        const idx = effectIdx++
+        const prev = effectSlots[idx]
+        const changed = !prev || !deps || deps.some((d, i) => !Object.is(d, prev.deps[i]))
+        if (changed) pendingEffects.push({ idx, effect, deps })
+      },
+      useSyncExternalStore(_sub, getSnapshot) { return getSnapshot() },
+      useId() { return 'test-id' },
+    }
+    const plugin = definition.factory((name) => {
+      if (name === 'react') return React
+      if (name === '@deepseek-ai/dsh-client-ui-primitives') return {}
+      throw new Error(`Unexpected require: ${name}`)
+    })
+    const registrations = []
+    const openedWorkspaces = []
+    const focusedSessions = []
+    const sessionEvents = []
+    const rpc = {
+      async call(_channel, endpoint, payload) {
+        if (endpoint === 'load') {
+          return { ok: true, value: issueData({ items: [startIssue], totalCount: 1, hasMore: false, truncated: false }) }
+        }
+        if (endpoint === 'detail') {
+          return { ok: true, value: { ...startIssue, description: '详情-T-M1' } }
+        }
+        if (endpoint === 'cloneRepos') {
+          return {
+            ok: true,
+            value: {
+              empty: false,
+              baseDir: '/Users/tester/project',
+              results: [{ name: 'repo-a', path: 'repo-a', targetDir: '/Users/tester/project/repo-a', status: 'exists', error: '' }],
+            },
+          }
+        }
+        throw new Error(`Unexpected RPC: ${endpoint}`)
+      },
+    }
+    const workspaces = { async create(input) { return { workspaceId: 'ws-9', path: input.path } } }
+    const uiWorkspace = {
+      async openWorkspace(id, cb) {
+        openedWorkspaces.push(id)
+        if (openSessionId && typeof cb === 'function') cb(openSessionId)
+      },
+      async openSession(id) { focusedSessions.push(id) },
+    }
+    const sessionRemote = {
+      async create(req) { sessionEvents.push(['create', req]); return { ok: true, value: { sessionId: 'sess-9' } } },
+      async prompt(req) { sessionEvents.push(['prompt', req]); return { ok: true, value: { accepted: true } } },
+    }
+    if (withModelApi) {
+      sessionRemote.modelCatalog = async () => {
+        sessionEvents.push(['modelCatalog'])
+        return { ok: true, value: catalogPayload }
+      }
+      sessionRemote.selectModel = async (req) => {
+        sessionEvents.push(['selectModel', req])
+        if (selectModelError) return { ok: false, error: { message: selectModelError } }
+        return { ok: true, value: { selected: { provider: req.provider, model: req.model } } }
+      }
+    }
+    const snap = {
+      status: 'ready',
+      writable: true,
+      value: {
+        accounts: [{ id: 'acc-1', platform: 'codeup', username: 'tester' }],
+        selectedAccountId: 'acc-1',
+        autoPrompt: { enabled: true, confirmBeforeSend: true, taskStart: 'DRAFT {{serial}}' },
+      },
+    }
+    plugin.apply({
+      effect(setup) { return setup() },
+      locale: { register() { return () => {} }, bind() { return key => zhDict[key] ?? key } },
+      configForms: { get: () => ({ getSnapshot: () => snap, subscribe: () => () => {} }) },
+      remote: { credentials: {}, session: sessionRemote },
+      connection: { rpc },
+      workspaces,
+      uiWorkspace,
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }) }, selectPanel() {} },
+      slots: {
+        inject(_owner, setup) { return setup() },
+        register(options, component) { registrations.push({ options, component }); return () => {} },
+      },
+    })
+
+    const main = registrations.find(item => item.options.name === 'main')
+    function findNode(node, name) {
+      if (!node || typeof node !== 'object') return null
+      if (Array.isArray(node)) { for (const c of node) { const f = findNode(c, name); if (f) return f } return null }
+      if (typeof node.type === 'function' && node.type.name === name) return node
+      if (typeof node.type === 'function') return findNode(node.type({ ...node.props, children: node.children }), name)
+      return findNode(node.children, name)
+    }
+    const mainTree = React.createElement(main.component, { ...main.options.inject(), t: key => zhDict[key] ?? key })
+    const workbenchNode = findNode(mainTree, 'IssueWorkbench')
+    const IssueWorkbench = workbenchNode.type
+    const workbenchProps = workbenchNode.props
+
+    const RENDERABLE = new Set(['IssueListItem', 'TaskCloneModal', 'DialogModal', 'NativeSelect'])
+    function collect(node, pred, list = []) {
+      if (!node || typeof node !== 'object') return list
+      if (Array.isArray(node)) { node.forEach(c => collect(c, pred, list)); return list }
+      if (typeof node.type === 'function') {
+        if (RENDERABLE.has(node.type.name)) {
+          collect(node.type({ ...node.props, children: node.children }), pred, list)
+        }
+        return list
+      }
+      if (pred(node)) list.push(node)
+      if (node.props?.footer) collect(node.props.footer, pred, list)
+      if (node.props?.anchor) collect(node.props.anchor, pred, list)
+      if (Array.isArray(node.children)) node.children.forEach(c => collect(c, pred, list))
+      return list
+    }
+
+    function rerender() {
+      stateIdx = 0; refIdx = 0; effectIdx = 0; pendingEffects = []
+      latestTree = IssueWorkbench(workbenchProps)
+      const effectsToRun = pendingEffects
+      pendingEffects = []
+      for (const item of effectsToRun) {
+        effectSlots[item.idx]?.cleanup?.()
+        effectSlots[item.idx] = { deps: item.deps, cleanup: undefined }
+        const cleanup = item.effect()
+        effectSlots[item.idx].cleanup = typeof cleanup === 'function' ? cleanup : undefined
+      }
+    }
+
+    rerender()
+    await new Promise(resolve => setTimeout(resolve, 25))
+    const actionBtns = collect(latestTree, n => n.type === 'button' && String(n.props?.className).includes('__taskActionBtn'))
+    assert.ok(actionBtns.length >= 1, 'expected a start/continue button')
+    actionBtns[0].props.onClick({ stopPropagation() {} })
+    await new Promise(resolve => setTimeout(resolve, 30))
+
+    const previewStatus = stateSlots[6].status
+    const result = {
+      previewStatus,
+      sessionEvents,
+      openedWorkspaces,
+      focusedSessions,
+      modelSelectFound: false,
+      pickerRowFound: false,
+      effortSelectFound: false,
+      defaultOptionLabel: '',
+      finalStatus: '',
+      finalError: '',
+    }
+    if (previewStatus !== 'confirm-prompt') return result
+
+    const pickerRows = collect(latestTree, n => n.props?.['data-role'] === 'model-picker')
+    const modelSelects = collect(latestTree, n => n.type === 'select' && String(n.props?.className).includes('__modelSelect'))
+    result.modelSelectFound = modelSelects.length > 0
+    result.pickerRowFound = pickerRows.length > 0
+    if (modelSelects.length > 0) {
+      const options = []
+      const visitOptions = (node) => {
+        if (!node || typeof node !== 'object') return
+        if (Array.isArray(node)) { node.forEach(visitOptions); return }
+        if (node.type === 'option') options.push({ value: node.props?.value, label: node.children?.[0] })
+        if (Array.isArray(node.children)) node.children.forEach(visitOptions)
+      }
+      visitOptions(modelSelects[0])
+      result.options = options
+      result.defaultOptionLabel = String(options[0]?.label ?? '')
+    }
+
+    if (pickModelValue && modelSelects.length > 0) {
+      modelSelects[0].props.onChange({ target: { value: pickModelValue } })
+      await new Promise(resolve => setTimeout(resolve, 15))
+    }
+    if (pickEffort) {
+      const effortSelects = collect(latestTree, n => n.type === 'select' && String(n.props?.className).includes('__effortSelect'))
+      result.effortSelectFound = effortSelects.length > 0
+      if (effortSelects.length > 0) {
+        effortSelects[0].props.onChange({ target: { value: pickEffort } })
+        await new Promise(resolve => setTimeout(resolve, 15))
+      }
+    }
+
+    const targetAction = confirmAction === 'skip' ? 'skip-send-prompt' : 'confirm-send-prompt'
+    const btn = collect(latestTree, n => n.type === 'button' && n.props?.['data-action'] === targetAction)[0]
+    assert.ok(btn, `expected modal button ${targetAction}`)
+    btn.props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 30))
+    result.finalStatus = stateSlots[6].status
+    result.finalError = stateSlots[6].error || ''
+    return result
+  }
+
+  // 1. Picking a model with a reasoning effort applies both before the prompt sends.
+  const picked = await runScenario({
+    pickModelValue: '["deepseek","deepseek-reasoner"]',
+    pickEffort: 'high',
+  })
+  assert.equal(picked.previewStatus, 'confirm-prompt')
+  assert.equal(picked.modelSelectFound, true)
+  assert.ok(picked.defaultOptionLabel.includes('DeepSeek Chat'), `default option should name the host default model: ${picked.defaultOptionLabel}`)
+  assert.equal(picked.effortSelectFound, true)
+  const eventTypes = picked.sessionEvents.map(event => event[0])
+  const selectIdx = eventTypes.indexOf('selectModel')
+  const promptIdx = eventTypes.indexOf('prompt')
+  assert.ok(selectIdx >= 0, 'selectModel must be called')
+  assert.ok(promptIdx > selectIdx, 'selectModel must run before prompt')
+  const selectReq = picked.sessionEvents[selectIdx][1]
+  assert.deepEqual(JSON.parse(JSON.stringify(selectReq)), {
+    sessionId: 'sess-9',
+    provider: 'deepseek',
+    model: 'deepseek-reasoner',
+    reasoningEffort: 'high',
+  })
+
+  // 2. Leaving the picker on the default option never calls selectModel.
+  const untouched = await runScenario({})
+  assert.equal(untouched.modelSelectFound, true)
+  assert.equal(untouched.sessionEvents.some(event => event[0] === 'selectModel'), false)
+  assert.equal(untouched.sessionEvents.some(event => event[0] === 'prompt'), true)
+
+  // 3. Models without reasoning efforts hide the effort select, and the
+  // selection applies without a reasoningEffort key.
+  const plain = await runScenario({ pickModelValue: '["moonshot","kimi-k2"]' })
+  assert.equal(plain.effortSelectFound, false)
+  const plainSelect = plain.sessionEvents.find(event => event[0] === 'selectModel')
+  assert.ok(plainSelect)
+  assert.deepEqual(JSON.parse(JSON.stringify(plainSelect[1])), {
+    sessionId: 'sess-9',
+    provider: 'moonshot',
+    model: 'kimi-k2',
+  })
+
+  // 4. Hosts without the model API render no picker but still send the prompt.
+  const legacy = await runScenario({ withModelApi: false })
+  assert.equal(legacy.modelSelectFound, false)
+  assert.equal(legacy.pickerRowFound, false)
+  assert.equal(legacy.sessionEvents.some(event => event[0] === 'prompt'), true)
+
+  // 5. A failing selectModel aborts the send and surfaces the kickoff error.
+  const failing = await runScenario({
+    pickModelValue: '["deepseek","deepseek-reasoner"]',
+    selectModelError: 'model unavailable',
+  })
+  assert.equal(failing.sessionEvents.some(event => event[0] === 'selectModel'), true)
+  assert.equal(failing.sessionEvents.some(event => event[0] === 'prompt'), false)
+  assert.equal(failing.finalStatus, 'done')
+  assert.ok(failing.finalError.includes('model unavailable'), `expected kickoff error, got: ${failing.finalError}`)
+
+  // 6. Skipping the send still applies the picked model to the session the
+  // workspace lands on, without sending any prompt.
+  const skipped = await runScenario({
+    confirmAction: 'skip',
+    pickModelValue: '["deepseek","deepseek-reasoner"]',
+    openSessionId: 'sess-opened',
+  })
+  const skipSelect = skipped.sessionEvents.find(event => event[0] === 'selectModel')
+  assert.ok(skipSelect, 'skip path must still apply the picked model')
+  assert.equal(skipSelect[1].sessionId, 'sess-opened')
+  assert.equal(skipped.sessionEvents.some(event => event[0] === 'prompt'), false)
 })

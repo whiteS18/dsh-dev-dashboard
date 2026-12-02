@@ -260,7 +260,7 @@ test('detail and repositories validate issueId, fetch single issue/repo, and nev
       }))
     }
     if (path === '/repos/octocat/demo') {
-      return response(makeRepo('octocat/demo'))
+      return response(makeRepo('octocat/demo', { default_branch: 'main' }))
     }
     if (path === '/repos/octocat/forbidden/issues/1') {
       return response(`Secret leak ${TOKEN}`, { status: 403, headers: { 'x-ratelimit-remaining': '0' } })
@@ -283,6 +283,7 @@ test('detail and repositories validate issueId, fetch single issue/repo, and nev
   assert.equal(repoResult.repositories[0].httpUrl, 'https://github.com/octocat/demo.git')
   assert.equal(repoResult.repositories[0].sshUrl, 'git@github.com:octocat/demo.git')
   assert.equal(repoResult.repositories[0].path, 'demo')
+  assert.equal(repoResult.repositories[0].defaultBranch, 'main')
 
   await assert.rejects(
     () => api.detail({ token: TOKEN, issueId: '../evil/repo#1' }),

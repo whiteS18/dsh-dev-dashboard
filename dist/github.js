@@ -1205,6 +1205,7 @@ export function createGitHubApi({ fetch = globalThis.fetch, baseUrl = BASE_URL }
         name: asString(rawRepo.name) || dirName,
         path: dirName,
         pathWithNamespace: asString(rawRepo.full_name) || parsed.fullName,
+        defaultBranch: asString(rawRepo.default_branch).trim(),
         httpUrl,
         sshUrl,
         webUrl: safeGitHubUrl(rawRepo.html_url),
