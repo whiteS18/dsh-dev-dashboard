@@ -1131,7 +1131,15 @@ test('clicking Start or Continue selects the issue and triggers cloneRepos RPC',
   plugin.apply({
     effect(setup) { return setup() },
     locale: { register() { return () => {} }, bind() { return key => zhDict[key] ?? key } },
-    configForms: { get: () => ({ getSnapshot: () => accountSnapshot(), subscribe: () => () => {} }) },
+    configForms: {
+      get: () => ({
+        getSnapshot: () => ({
+          ...accountSnapshot(),
+          value: { ...accountSnapshot().value, autoPrompt: { confirmBeforeSend: false } },
+        }),
+        subscribe: () => () => {},
+      }),
+    },
     remote: { credentials: {}, session: sessionRemote },
     connection: { rpc },
     workspaces,
@@ -1930,6 +1938,7 @@ test('clicking Start on an open PR clones its repository, opens workspace, and l
     value: {
       accounts: [{ id: 'acc-gh', platform: 'github', username: 'octocat' }],
       selectedAccountId: 'acc-gh',
+      autoPrompt: { confirmBeforeSend: false },
     },
   }
 
@@ -2049,6 +2058,26 @@ test('FilterableSelect option buttons disable flex shrinking inside scrollable f
   assert.ok(optionRuleMatch, 'expected selectOption CSS rule')
   const declarations = optionRuleMatch[1]
   assert.match(declarations, /(?:^|;)flex:none(?:;|$)|(?:^|;)flex-shrink:0(?:;|$)/)
+})
+
+test('confirm-prompt dialog uses enlarged modal layout with tall editable textarea', () => {
+  // Both clone modals must tag confirm state with the wide class so the dialog
+  // receives the enlarged layout rules below.
+  const confirmClassCount = (source.match(/isConfirmPrompt \? `\$\{CN\}__cloneModalConfirm` : ''/g) || []).length
+  assert.equal(confirmClassCount, 2, 'task and PR clone modals must both apply the confirm sizing class')
+
+  const widthRuleMatch = source.match(/\.\$\{CN\}__cloneModalConfirm\{([^}]*)\}/)
+  assert.ok(widthRuleMatch, 'expected cloneModalConfirm width rule')
+  assert.match(widthRuleMatch[1], /width:min\(\d{3,}px,100%\)/)
+
+  const textareaRuleMatch = source.match(/\.\$\{CN\}__cloneModalConfirm \.\$\{CN\}__promptTextarea\{([^}]*)\}/)
+  assert.ok(textareaRuleMatch, 'expected confirm textarea sizing rule')
+  assert.match(textareaRuleMatch[1], /flex:1/)
+  assert.match(textareaRuleMatch[1], /min-height:(?:3[2-9]|[4-9]\d)\d0?px/)
+
+  // The editable preview textareas render more rows than the compact settings editor.
+  const previewRows = (source.match(/rows: 16,/g) || []).length
+  assert.ok(previewRows >= 2, 'both confirm previews must use the enlarged row count')
 })
 
 test('renders empty placeholder for Yunxiao empty rich-text JSON and converts rich-text HTML cleanly', () => {
@@ -2384,6 +2413,31 @@ test('supports custom start/continue templates, disabled auto-send, and confirm-
   assert.equal(confirmSkipRes.openedWorkspaces[0], 'ws-9')
   assert.equal(confirmSkipRes.sessionCalls.create.length, 0)
   assert.equal(confirmSkipRes.sessionCalls.prompt.length, 0)
+
+  // 6. Missing confirmBeforeSend key defaults to confirm-first (new default behavior)
+  const defaultConfirmRes = await runTaskAction({
+    autoPrompt: { enabled: true },
+    actionIndex: 0,
+  })
+  assert.equal(defaultConfirmRes.previewStatus, 'confirm-prompt')
+  assert.ok(defaultConfirmRes.previewDraft.includes('新任务A'))
+
+  // 7. Entirely missing autoPrompt config also defaults to confirm-first
+  const missingConfigRes = await runTaskAction({
+    autoPrompt: undefined,
+    actionIndex: 1,
+  })
+  assert.equal(missingConfigRes.previewStatus, 'confirm-prompt')
+  assert.ok(missingConfigRes.previewDraft.includes('进行中B'))
+
+  // 8. Explicit opt-out keeps the old send-immediately behavior
+  const optOutRes = await runTaskAction({
+    autoPrompt: { enabled: true, confirmBeforeSend: false },
+    actionIndex: 1,
+  })
+  assert.equal(optOutRes.previewStatus, 'idle')
+  assert.equal(optOutRes.sessionCalls.prompt.length, 1)
+  assert.ok(optOutRes.sessionCalls.prompt[0].content[0].text.includes('进行中B'))
 })
 
 test('sends task continue prompt reliably when DSH connects workspace or unmounts panel on openWorkspace', async () => {
@@ -2518,10 +2572,19 @@ test('sends task continue prompt reliably when DSH connects workspace or unmount
       },
     }
 
+    const handoffSnapshot = {
+      status: 'ready',
+      writable: true,
+      value: {
+        accounts: [{ id: 'acc-1', platform: 'codeup', username: 'tester' }],
+        selectedAccountId: 'acc-1',
+        autoPrompt: { confirmBeforeSend: false },
+      },
+    }
     plugin.apply({
       effect(setup) { return setup() },
       locale: { register() { return () => {} }, bind() { return key => zhDict[key] ?? key } },
-      configForms: { get: () => ({ getSnapshot: () => accountSnapshot(), subscribe: () => () => {} }) },
+      configForms: { get: () => ({ getSnapshot: () => handoffSnapshot, subscribe: () => () => {} }) },
       remote: { credentials: {}, session: sessionRemote },
       connection: { rpc },
       workspaces,

@@ -1820,7 +1820,7 @@ window.__ModuleLoader__.load({
       const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
       return {
         enabled: source.enabled !== false,
-        confirmBeforeSend: Boolean(source.confirmBeforeSend),
+        confirmBeforeSend: source.confirmBeforeSend !== false,
         taskStart: typeof source.taskStart === 'string' ? source.taskStart : '',
         taskContinue: typeof source.taskContinue === 'string' ? source.taskContinue : '',
         prHandle: typeof source.prHandle === 'string' ? source.prHandle : '',
@@ -2187,6 +2187,7 @@ window.__ModuleLoader__.load({
 
       return h(DialogModal, {
         open: true,
+        className: isConfirmPrompt ? `${CN}__cloneModalConfirm` : '',
         title,
         closeLabel: t('close'),
         onClose,
@@ -2201,7 +2202,7 @@ window.__ModuleLoader__.load({
           h('p', { className: `${CN}__hint` }, t('promptPreviewHint')),
           h('textarea', {
             className: `${CN}__promptTextarea`,
-            rows: 10,
+            rows: 16,
             value: promptDraft,
             'aria-label': t('promptSettingsTemplateLabel'),
             onChange: event => onPromptDraftChange?.(event.target.value),
@@ -3823,6 +3824,7 @@ window.__ModuleLoader__.load({
 
       return h(DialogModal, {
         open: true,
+        className: isConfirmPrompt ? `${CN}__cloneModalConfirm` : '',
         title,
         closeLabel: t('close'),
         onClose,
@@ -3837,7 +3839,7 @@ window.__ModuleLoader__.load({
           h('p', { className: `${CN}__hint` }, t('promptPreviewHint')),
           h('textarea', {
             className: `${CN}__promptTextarea`,
-            rows: 10,
+            rows: 16,
             value: promptDraft,
             'aria-label': t('promptSettingsTemplateLabel'),
             onChange: event => onPromptDraftChange?.(event.target.value),
@@ -5520,6 +5522,11 @@ window.__ModuleLoader__.load({
 .${CN}__confirmText p{margin:2px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .${CN}__formActions{display:flex;justify-content:flex-end;gap:8px}
 .${CN}__promptModal{width:min(640px,100%)}
+.${CN}__cloneModalConfirm{width:min(820px,100%)}
+.${CN}__cloneModalConfirm .${CN}__modalBody{display:flex;flex-direction:column;min-height:0}
+.${CN}__cloneModalConfirm .${CN}__cloneModalBody{flex:1;min-height:0}
+.${CN}__cloneModalConfirm .${CN}__promptPreview{flex:1;min-height:0}
+.${CN}__cloneModalConfirm .${CN}__promptTextarea{flex:1;min-height:320px}
 .${CN}__promptSettingsBody,.${CN}__promptPreview{display:flex;flex-direction:column;gap:12px}
 .${CN}__promptToggleGroup{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:10px;border:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3));background:var(--dsw-alias-bg-layer-1)}
 .${CN}__checkboxRow{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);cursor:pointer;user-select:none}
