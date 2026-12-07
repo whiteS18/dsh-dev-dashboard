@@ -1,3 +1,4 @@
+import { normalizeBaseBranch } from './clone.js'
 import {
   buildIntegrationRecord,
   validateIntegrationDispatch,
@@ -47,7 +48,7 @@ function resolveHandoffTargetFields(payload, existingOrder, workflowStore) {
     || existingOrder?.workspace?.branch || ''
   const baseBranch = optionalString(payload.baseBranch, 'baseBranch', 200)
     || (mode === 'integration' ? (existingOrder?.integration?.integrationBaseBranch || 'origin/master') : '')
-    || existingOrder?.baseBranch || 'origin/master'
+    || normalizeBaseBranch(existingOrder?.baseBranch || '') || 'origin/master'
   const coordinationFile = optionalString(payload.coordinationFile, 'coordinationFile', 500)
     || (existingOrder?.integration?.featureSlug ? workflowStore.coordinationPath(existingOrder.integration.featureSlug) : '')
   return { mode, reviewWorktree, repositoryDir, reviewBranch, baseBranch, coordinationFile }

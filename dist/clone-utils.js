@@ -112,6 +112,12 @@ export function normalizeCloneIdentity(rawUrl) {
   }
 }
 
+// Stored records may carry a commit SHA where a branch name belongs (commit
+// links, prompts pinning an exact commit). A full-length hash is not a branch.
+export function isCommitShaRef(value) {
+  return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(String(value || '').trim())
+}
+
 export function sanitizeBranch(value) {
   if (typeof value !== 'string') return ''
   const trimmed = value.trim()
@@ -119,6 +125,7 @@ export function sanitizeBranch(value) {
   if (trimmed.startsWith('-') || trimmed.startsWith('/') || trimmed.endsWith('/') || trimmed.endsWith('.')) return ''
   if (/[\x00-\x20\x7f ~^:?*[\]\\]/.test(trimmed) || trimmed.includes('..') || trimmed.includes('@{')) return ''
   if (trimmed.split('/').some(part => !part || part.startsWith('.') || part.endsWith('.lock'))) return ''
+  if (isCommitShaRef(trimmed)) return ''
   return trimmed
 }
 

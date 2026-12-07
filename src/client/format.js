@@ -26,6 +26,18 @@
       return parts.length > 1 ? parts[parts.length - 1] : trimmed
     }
 
+    // Stored workflow orders may record a commit SHA in the baseline field when an
+    // upstream caller pinned a commit instead of naming a branch. A commit hash is
+    // not a branch name: baseline inputs degrade it to empty, summary text shows
+    // its short form so the pinned commit stays readable.
+    function isCommitShaRef(value) {
+      return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(String(value || '').trim())
+    }
+    function displayBaseBranch(value) {
+      const trimmed = String(value || '').trim()
+      return isCommitShaRef(trimmed) ? trimmed.slice(0, 7) : trimmed
+    }
+
     function displayFieldValue(field) {
       const values = Array.isArray(field?.values) ? field.values : []
       const result = values.map(item => typeof item === 'string'

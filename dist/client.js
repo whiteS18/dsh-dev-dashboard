@@ -947,6 +947,7 @@ window.__ModuleLoader__.load({
         return h(DshModal, {
           open: true,
           className: `${CN}__modal ${className}`.trim(),
+          contentClassName: `${CN}__modalContent`,
           title,
           closeLabel,
           onClose,
@@ -1032,6 +1033,18 @@ window.__ModuleLoader__.load({
       if (!trimmed) return value
       const parts = trimmed.split('/')
       return parts.length > 1 ? parts[parts.length - 1] : trimmed
+    }
+
+    // Stored workflow orders may record a commit SHA in the baseline field when an
+    // upstream caller pinned a commit instead of naming a branch. A commit hash is
+    // not a branch name: baseline inputs degrade it to empty, summary text shows
+    // its short form so the pinned commit stays readable.
+    function isCommitShaRef(value) {
+      return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(String(value || '').trim())
+    }
+    function displayBaseBranch(value) {
+      const trimmed = String(value || '').trim()
+      return isCommitShaRef(trimmed) ? trimmed.slice(0, 7) : trimmed
     }
 
     function displayFieldValue(field) {
@@ -3404,7 +3417,7 @@ function normalizeRichDescription(rawDescription, rawFormatType = null) {
           h('span', { className: `${CN}__issueBadge ${CN}__issueBadgeActive`, 'data-role': 'review-order-status' }, `${t('workflowStatusLabel')}：${currentStatus || order.status || '—'}`),
         ),
         h('p', { className: `${CN}__hint` },
-          `模式：${order.mode || 'direct'} · 分支：${packet?.reviewBranch || order.workspace?.branch || '—'} · 基线：${packet?.baseBranch || order.baseBranch || 'origin/master'}`),
+          `模式：${order.mode || 'direct'} · 分支：${packet?.reviewBranch || order.workspace?.branch || '—'} · 基线：${displayBaseBranch(packet?.baseBranch) || displayBaseBranch(order.baseBranch) || 'origin/master'}`),
         order.workspace?.path && h('p', { className: `${CN}__clonePath` }, `工作目录：${packet?.reviewWorktree || order.workspace.path}`),
       )
     }
@@ -3582,7 +3595,9 @@ function normalizeRichDescription(rawDescription, rawFormatType = null) {
       const isConfirmPrompt = cloneState.status === 'confirm-prompt'
       const isSubmitting = Boolean(cloneState.submitting)
       const promptDraft = typeof cloneState.promptDraft === 'string' ? cloneState.promptDraft : ''
-      const requestedBaseBranch = typeof cloneState.baseBranch === 'string' ? cloneState.baseBranch.trim() : ''
+      const requestedBaseBranch = typeof cloneState.baseBranch === 'string' && !isCommitShaRef(cloneState.baseBranch)
+        ? cloneState.baseBranch.trim()
+        : ''
 
       const footer = isConfirmPrompt
         ? buildConfirmPromptFooter({ t, promptDraft, onClose, onSkipSend, onConfirmSend, submitting: isSubmitting })
@@ -3666,7 +3681,7 @@ function normalizeRichDescription(rawDescription, rawFormatType = null) {
           cloneState.error && h('p', { className: `${CN}__error`, role: 'alert' }, cloneState.error),
           h('ul', { className: `${CN}__cloneList` }, results.map((item, idx) => {
             const badge = cloneResultBadge(t, item)
-            const baseBranch = item.baseBranch || item.baseRef || ''
+            const baseBranch = displayBaseBranch(item.baseBranch) || displayBaseBranch(item.baseRef) || ''
             const branchText = item.branch ? (baseBranch ? `${baseBranch} → ${item.branch}` : item.branch) : ''
             return h('li', { key: `${item.targetDir || item.name}-${idx}`, className: `${CN}__cloneItem` },
               h('div', { className: `${CN}__cloneItemTop` },
@@ -4226,8 +4241,9 @@ function normalizeRichDescription(rawDescription, rawFormatType = null) {
             )
             if (controller.signal.aborted) return
             const initialMode = existingOrder?.mode === 'integration' ? 'integration' : 'direct'
-            const initialBaseBranch = existingOrder?.baseBranch && existingOrder.baseBranch !== 'origin/master'
-              ? existingOrder.baseBranch
+            const storedBaseBranch = String(existingOrder?.baseBranch || '').trim()
+            const initialBaseBranch = storedBaseBranch && storedBaseBranch !== 'origin/master' && !isCommitShaRef(storedBaseBranch)
+              ? storedBaseBranch
               : ''
             const initialIntegration = seedIntegrationFormFromDescription(
               integrationFormFromCoordination(
@@ -8055,11 +8071,14 @@ function normalizeRichDescription(rawDescription, rawFormatType = null) {
 .${CN}__loadMoreEnd{margin:10px 0 4px;color:var(--dsw-alias-label-tertiary);font-size:12px;text-align:center}
 .${CN}__loadMoreError{margin-top:8px}
 .${CN}__modalBackdrop{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.45)}
+.${CN}__modal{max-height:100%}
+.${CN}__modalContent{min-height:0;overflow:hidden}
+.${CN}__modalContent>div:last-of-type{min-height:0;overflow-y:auto}
 .${CN}__modalDialog{box-sizing:border-box;width:min(520px,100%);max-height:85vh;display:flex;flex-direction:column;border:0.5px solid var(--dsw-alias-border-l3);border-radius:14px;background:var(--dsw-alias-bg-base);box-shadow:0 16px 40px rgba(0,0,0,.22);overflow:hidden}
-.${CN}__modalHeader{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3))}
+.${CN}__modalHeader{display:flex;flex:none;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3))}
 .${CN}__modalTitle{margin:0;font-size:16px;line-height:24px;font-weight:600}
-.${CN}__modalBody{padding:18px 20px;overflow-y:auto}
-.${CN}__modalFooter{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3))}
+.${CN}__modalBody{flex:1;min-height:0;padding:18px 20px;overflow-y:auto}
+.${CN}__modalFooter{display:flex;flex:none;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3))}
 .${CN}__modalForm{min-width:0}
 .${CN}__fields{display:grid;gap:16px;min-width:0;margin:0;padding:0;border:0}
 .${CN}__field{display:grid;gap:6px;min-width:0}

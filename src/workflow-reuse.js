@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { normalizeBaseBranch } from './clone.js'
+import { isCommitShaRef, normalizeBaseBranch } from './clone-utils.js'
 
 function reuseError(code, message, details = {}) {
   const error = new Error(message)
@@ -54,8 +54,10 @@ function collectEnvironmentMismatches(existingOrder, input, mismatches) {
   if (input.mode && existingOrder.mode && existingOrder.mode !== input.mode) {
     mismatches.push(`施工模式不一致（派工单：${existingOrder.mode}，当前：${input.mode}）`)
   }
-  // 已阻塞派工单是失败后的重试入口，允许人工修正基线分支，不当作复用参数漂移。
+  // 已阻塞派工单是失败后的重试入口，允许人工修正基线分支，不当作复用参数漂移；
+  // 存量派工单误记的提交 SHA 也无法与分支名做一致性核对。
   if (input.baseBranch && existingOrder.baseBranch && existingOrder.status !== '已阻塞'
+    && !isCommitShaRef(existingOrder.baseBranch) && !isCommitShaRef(input.baseBranch)
     && normalizeBranchKey(existingOrder.baseBranch) !== normalizeBranchKey(input.baseBranch)) {
     mismatches.push(`基线分支不一致（派工单：${existingOrder.baseBranch}，当前：${input.baseBranch}）`)
   }

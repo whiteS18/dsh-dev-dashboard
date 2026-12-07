@@ -1,3 +1,4 @@
+import { isCommitShaRef } from './clone-utils.js'
 import { normalizeRichDescription } from './rich-text.js'
 
 const BASE_URL = 'https://openapi-rdc.aliyuncs.com'
@@ -489,18 +490,19 @@ function branchFromExtRecord(record) {
   const explicit = asString(
     record.branchName ?? record.branch ?? record.localBranch ?? record.ref ?? record.sourceBranch,
   ).trim()
-  if (explicit) return explicit
+  if (explicit) return isCommitShaRef(explicit) ? '' : explicit
   const url = asString(record.url || record.extResourceUrl).trim()
   if (!url) return ''
   try {
     const segments = new URL(url).pathname.split('/').filter(Boolean)
     const treeIndex = segments.findIndex(segment => segment === 'tree')
     if (treeIndex < 0 || treeIndex + 1 >= segments.length) return ''
-    return segments.slice(treeIndex + 1)
+    const branch = segments.slice(treeIndex + 1)
       .map(segment => {
         try { return decodeURIComponent(segment) } catch { return segment }
       })
       .join('/')
+    return isCommitShaRef(branch) ? '' : branch
   } catch {
     return ''
   }

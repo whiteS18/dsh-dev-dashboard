@@ -286,7 +286,7 @@
           h('span', { className: `${CN}__issueBadge ${CN}__issueBadgeActive`, 'data-role': 'review-order-status' }, `${t('workflowStatusLabel')}：${currentStatus || order.status || '—'}`),
         ),
         h('p', { className: `${CN}__hint` },
-          `模式：${order.mode || 'direct'} · 分支：${packet?.reviewBranch || order.workspace?.branch || '—'} · 基线：${packet?.baseBranch || order.baseBranch || 'origin/master'}`),
+          `模式：${order.mode || 'direct'} · 分支：${packet?.reviewBranch || order.workspace?.branch || '—'} · 基线：${displayBaseBranch(packet?.baseBranch) || displayBaseBranch(order.baseBranch) || 'origin/master'}`),
         order.workspace?.path && h('p', { className: `${CN}__clonePath` }, `工作目录：${packet?.reviewWorktree || order.workspace.path}`),
       )
     }
@@ -464,7 +464,9 @@
       const isConfirmPrompt = cloneState.status === 'confirm-prompt'
       const isSubmitting = Boolean(cloneState.submitting)
       const promptDraft = typeof cloneState.promptDraft === 'string' ? cloneState.promptDraft : ''
-      const requestedBaseBranch = typeof cloneState.baseBranch === 'string' ? cloneState.baseBranch.trim() : ''
+      const requestedBaseBranch = typeof cloneState.baseBranch === 'string' && !isCommitShaRef(cloneState.baseBranch)
+        ? cloneState.baseBranch.trim()
+        : ''
 
       const footer = isConfirmPrompt
         ? buildConfirmPromptFooter({ t, promptDraft, onClose, onSkipSend, onConfirmSend, submitting: isSubmitting })
@@ -548,7 +550,7 @@
           cloneState.error && h('p', { className: `${CN}__error`, role: 'alert' }, cloneState.error),
           h('ul', { className: `${CN}__cloneList` }, results.map((item, idx) => {
             const badge = cloneResultBadge(t, item)
-            const baseBranch = item.baseBranch || item.baseRef || ''
+            const baseBranch = displayBaseBranch(item.baseBranch) || displayBaseBranch(item.baseRef) || ''
             const branchText = item.branch ? (baseBranch ? `${baseBranch} → ${item.branch}` : item.branch) : ''
             return h('li', { key: `${item.targetDir || item.name}-${idx}`, className: `${CN}__cloneItem` },
               h('div', { className: `${CN}__cloneItemTop` },
@@ -1108,8 +1110,9 @@
             )
             if (controller.signal.aborted) return
             const initialMode = existingOrder?.mode === 'integration' ? 'integration' : 'direct'
-            const initialBaseBranch = existingOrder?.baseBranch && existingOrder.baseBranch !== 'origin/master'
-              ? existingOrder.baseBranch
+            const storedBaseBranch = String(existingOrder?.baseBranch || '').trim()
+            const initialBaseBranch = storedBaseBranch && storedBaseBranch !== 'origin/master' && !isCommitShaRef(storedBaseBranch)
+              ? storedBaseBranch
               : ''
             const initialIntegration = seedIntegrationFormFromDescription(
               integrationFormFromCoordination(

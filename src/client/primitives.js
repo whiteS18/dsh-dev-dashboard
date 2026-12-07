@@ -336,6 +336,7 @@
         return h(DshModal, {
           open: true,
           className: `${CN}__modal ${className}`.trim(),
+          contentClassName: `${CN}__modalContent`,
           title,
           closeLabel,
           onClose,

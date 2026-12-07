@@ -8,6 +8,7 @@ import { GitHubError } from '../src/github.js'
 import { apply as applyPlugin } from '../src/index.js'
 import { registerIssueRpc, RPC_CHANNEL } from '../src/issue-rpc.js'
 import { createWorkflowStore } from '../src/workflow-store.js'
+import { defaultPromptTemplatesPath } from '../src/workflow-prompts.js'
 
 const ACCOUNT = { id: 'account-1', platform: 'codeup', username: 'tester' }
 const TOKEN = 'pt-host-test-secret'
@@ -1196,7 +1197,7 @@ test('renderPrompt preview is strictly read-only and exp continuation uses exist
   const { call } = setup({
     workflowOptions: {
       workflowDir,
-      promptTemplatesPath: path.resolve(process.cwd(), '../git-workflow-mcp/prompt-templates.mjs'),
+      promptTemplatesPath: defaultPromptTemplatesPath(),
     },
     cloneService: { baseDir: () => tempRoot, async getHeadCommit() { return 'abcdef1234567' } },
   })
