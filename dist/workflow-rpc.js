@@ -1,3 +1,5 @@
+import { stat } from 'node:fs/promises'
+import path from 'node:path'
 import { isExpException, normalizeBaseBranch } from './clone.js'
 import { loadPromptTemplates, renderWorkflowPrompt } from './workflow-prompts.js'
 import {
@@ -159,6 +161,22 @@ function parseRenderPromptArgs(payload, inferPlatform) {
   }
 }
 
+// v3 gate: an explicitly submitted workspacePath must be a real directory inside the project base dir.
+async function assertWorkspacePathInsideBaseDir(rawPath, baseDir) {
+  const normLocal = (p) => {
+    const resolved = path.resolve(p)
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  }
+  const rel = path.relative(normLocal(baseDir), normLocal(rawPath))
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw rpcError('bad-request', `无效的工作目录：${rawPath} 必须位于项目基目录 ${path.resolve(baseDir)} 内。`)
+  }
+  const info = await stat(path.resolve(rawPath)).catch(() => null)
+  if (!info?.isDirectory()) {
+    throw rpcError('bad-request', `工作目录不存在：${path.resolve(rawPath)}。请先准备工作区后再写入。`)
+  }
+}
+
 async function handleRenderPrompt({ payload, workflowStore, inferPlatform, promptTemplatesPath, baseDir }) {
   const args = parseRenderPromptArgs(payload, inferPlatform)
   const orderFile = workflowStore.orderPath(args.workflowId)
@@ -176,8 +194,9 @@ async function handleRenderPrompt({ payload, workflowStore, inferPlatform, promp
     integrationCtx = preview.integrationCtx
     if (preview.effectiveBaseBranch) effectiveBaseBranch = preview.effectiveBaseBranch
   }
-  const workspacePath = optionalString(payload.workspacePath, 'workspacePath', 500)
-    || existingOrder?.workspace?.path || ''
+  const rawWorkspacePath = optionalString(payload.workspacePath, 'workspacePath', 500)
+  if (rawWorkspacePath) await assertWorkspacePathInsideBaseDir(rawWorkspacePath, baseDir)
+  const workspacePath = rawWorkspacePath || existingOrder?.workspace?.path || ''
   const expException = Boolean(payload.expException) || isExpException({
     repoPath: optionalString(payload.repoPath, 'repoPath', 300),
     targetDir: workspacePath,

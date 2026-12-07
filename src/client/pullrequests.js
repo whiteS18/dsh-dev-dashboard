@@ -278,29 +278,46 @@
       )
     }
 
+    function prConfirmActionMode(cloneState) {
+      return cloneState.prActionMode === 'modify' ? 'modify' : 'review'
+    }
+
+    function prConfirmOrgId(pr, data, selectedOrganizationId) {
+      return pr.organizationId || data?.selectedOrganizationId || selectedOrganizationId
+    }
+
+    function prConfirmBranches(detail, pr) {
+      return {
+        prBranch: detail?.sourceBranch || pr.sourceBranch || '',
+        targetBranch: detail?.targetBranch || pr.targetBranch || '',
+      }
+    }
+
+    function prConfirmModelSelection(modelCatalogState, sessionModel) {
+      return resolveEffectiveModelSelection(
+        modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
+        sessionModel,
+      )
+    }
+
     function buildPrConfirmSubmission({ cloneState, data, selectedOrganizationId, account, modelCatalogState, sessionModel }) {
       const pr = cloneState.pr
-      const detail = cloneState.detail || null
-      const prActionMode = cloneState.prActionMode === 'modify' ? 'modify' : 'review'
+      const prActionMode = prConfirmActionMode(cloneState)
       return {
         pr,
-        detail,
+        detail: cloneState.detail || null,
         prActionMode,
         workflowMode: prActionMode === 'modify' ? 'pr-modify' : 'pr-review',
         finalDraft: String(cloneState.promptDraft || '').trim(),
         workflowId: cloneState.workflowId || '',
         workflowStatus: cloneState.workflowStatus,
         promptSourcePath: cloneState.promptSourcePath || '',
-        modelSelection: resolveEffectiveModelSelection(
-          modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
-          sessionModel,
-        ),
+        modelSelection: prConfirmModelSelection(modelCatalogState, sessionModel),
         accountId: account.id,
         platform: account.platform,
-        orgId: pr.organizationId || data?.selectedOrganizationId || selectedOrganizationId,
+        orgId: prConfirmOrgId(pr, data, selectedOrganizationId),
         repoId: pr.repositoryId || pr.repositoryName || '',
-        prBranch: detail?.sourceBranch || pr.sourceBranch || '',
-        targetBranch: detail?.targetBranch || pr.targetBranch || '',
+        ...prConfirmBranches(cloneState.detail, pr),
       }
     }
 
@@ -409,6 +426,24 @@
       return { aborted: controller.signal.aborted, primaryWorkspace }
     }
 
+    function activePrDispatchStatus(savedOrder, prPreStatus, prActionMode) {
+      return resolveActiveDispatchStatus(
+        savedOrder?.status || prPreStatus,
+        prActionMode === 'modify' ? '研发中' : '待质量评审',
+      )
+    }
+
+    function activePrDispatchWorkspace(readyRepos, prBranch) {
+      return {
+        path: readyRepos[0]?.targetDir || '',
+        branch: readyRepos[0]?.branch || prBranch,
+      }
+    }
+
+    function activePrDispatchReason(prActionMode) {
+      return prActionMode === 'modify' ? 'PR 隔离修改会话已启动' : 'PR 只读评审会话已启动'
+    }
+
     async function saveActivePrDispatchOrder({
       rpc,
       controller,
@@ -425,15 +460,9 @@
         order: {
           workflowId: resolvedWorkflowId,
           mode: submission.workflowMode,
-          status: resolveActiveDispatchStatus(
-            savedOrder?.status || prPreStatus,
-            submission.prActionMode === 'modify' ? '研发中' : '待质量评审',
-          ),
+          status: activePrDispatchStatus(savedOrder, prPreStatus, submission.prActionMode),
           baseBranch: submission.targetBranch || 'origin/master',
-          workspace: {
-            path: readyRepos[0]?.targetDir || '',
-            branch: readyRepos[0]?.branch || submission.prBranch,
-          },
+          workspace: activePrDispatchWorkspace(readyRepos, submission.prBranch),
           prompt: {
             kind: 'pr-handle',
             rendered: submission.finalDraft,
@@ -441,7 +470,7 @@
             confirmedAt: new Date().toISOString(),
           },
         },
-        transitionReason: submission.prActionMode === 'modify' ? 'PR 隔离修改会话已启动' : 'PR 只读评审会话已启动',
+        transitionReason: activePrDispatchReason(submission.prActionMode),
       }, controller.signal).catch(() => null)
     }
 

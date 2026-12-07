@@ -62,7 +62,8 @@ function collectEnvironmentMismatches(existingOrder, input, mismatches) {
     mismatches.push(`基线分支不一致（派工单：${existingOrder.baseBranch}，当前：${input.baseBranch}）`)
   }
   const previousBranch = existingOrder.workspace?.branch
-  if (input.worktreeBranch && previousBranch && previousBranch !== input.worktreeBranch) {
+  if (input.worktreeBranch && previousBranch
+    && normalizeBranchKey(previousBranch) !== normalizeBranchKey(input.worktreeBranch)) {
     mismatches.push(`任务分支不一致（派工单：${previousBranch}，当前：${input.worktreeBranch}）`)
   }
   const previousPath = existingOrder.workspace?.path
@@ -105,6 +106,6 @@ export function orderClaimsBranchOrPath(order, branch, targetDir, claim = {}) {
   ].filter(Boolean)
   const claimBranches = [branch, claim.integrationBranch, claim.integrationSliceBranch].filter(Boolean)
   const claimPaths = [targetDir, claim.integrationTargetDir].filter(Boolean)
-  return claimBranches.some(item => orderBranches.includes(item))
+  return claimBranches.some(item => orderBranches.some(candidate => normalizeBranchKey(candidate) === normalizeBranchKey(item)))
     || claimPaths.some(item => orderPaths.some(candidate => sameLocalPath(item, candidate)))
 }

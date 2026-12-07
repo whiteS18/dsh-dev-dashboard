@@ -3311,31 +3311,54 @@ function normalizeRichDescription(rawDescription, rawFormatType = null) {
       return { label: t('cloneStatusFailed'), className: `${CN}__issueBadgeTypeBug` }
     }
 
-    function reviewHandoffDerived(reviewState) {
+    function reviewHandoffCore(reviewState) {
       const issue = reviewState.issue || {}
-      const detail = reviewState.detail || issue
       const order = reviewState.order || null
-      const packet = reviewState.packet || order?.review?.packet || null
-      const topology = reviewState.topology === 'dual-bot' ? 'dual-bot' : 'single-agent'
-      const workflowId = order?.workflowId || reviewState.workflowId || ''
       return {
         issue,
-        detail,
+        detail: reviewState.detail || issue,
         order,
-        packet,
+        packet: reviewState.packet || order?.review?.packet || null,
+      }
+    }
+
+    function reviewHandoffDisplay(reviewState, order, workflowId) {
+      return {
         fixedPrompt: reviewState.fixedPrompt || '',
         dualBotRequest: reviewState.dualBotRequest || '',
-        topology,
+        topology: reviewState.topology === 'dual-bot' ? 'dual-bot' : 'single-agent',
         workflowId,
         currentStatus: reviewState.statusText || order?.status || '',
         canGenerate: Boolean(workflowId && order && !reviewState.busy),
       }
     }
 
+    function reviewHandoffDerived(reviewState) {
+      const { issue, detail, order, packet } = reviewHandoffCore(reviewState)
+      const workflowId = order?.workflowId || reviewState.workflowId || ''
+      return { issue, detail, order, packet, ...reviewHandoffDisplay(reviewState, order, workflowId) }
+    }
+
     function reviewHandoffTitle(t, issue) {
       return issue.serialNumber
         ? `${t('reviewHandoffTitle')} · ${issue.serialNumber}`
         : t('reviewHandoffTitle')
+    }
+
+    function reviewHandoffTaskName(detail, issue) {
+      return detail.title || detail.subject || issue.title || issue.serialNumber || issue.id || ''
+    }
+
+    function reviewHandoffPreparedPatch(res, order) {
+      return {
+        busy: false,
+        error: '',
+        order: res?.order || order,
+        packet: res?.packet || null,
+        fixedPrompt: res?.fixedPrompt || '',
+        dualBotRequest: res?.dualBotRequest || '',
+        statusText: res?.status || res?.order?.status || '待质量评审',
+      }
     }
 
     function generateReviewHandoff({ rpc, reviewState, workflowId, topology, detail, issue, platform, order, canGenerate, onUpdate }) {
@@ -3346,37 +3369,37 @@ function normalizeRichDescription(rawDescription, rawFormatType = null) {
         specRef: reviewState.specRef || '',
         selfReportedVerification: reviewState.selfReportedVerification || '',
         topology,
-        taskName: detail.title || detail.subject || issue.title || issue.serialNumber || issue.id || '',
+        taskName: reviewHandoffTaskName(detail, issue),
         taskUrl: taskIssueUrl(platform, issue, detail),
       }).then((res) => {
-        onUpdate({
-          busy: false,
-          error: '',
-          order: res?.order || order,
-          packet: res?.packet || null,
-          fixedPrompt: res?.fixedPrompt || '',
-          dualBotRequest: res?.dualBotRequest || '',
-          statusText: res?.status || res?.order?.status || '待质量评审',
-        })
+        onUpdate(reviewHandoffPreparedPatch(res, order))
       }).catch((err) => {
         onUpdate({ busy: false, error: err?.message || '生成评审交接包失败。' })
       })
     }
 
+    function canVerifyReviewReport(reviewState, workflowId, rpc) {
+      return Boolean(workflowId && rpc && !reviewState.busy && String(reviewState.reportText || '').trim())
+    }
+
+    function reviewVerifyResultPatch(res, order, currentStatus) {
+      return {
+        busy: false,
+        error: '',
+        order: res?.order || order,
+        statusText: res?.order?.status || currentStatus,
+        verifyResult: res?.verification || null,
+      }
+    }
+
     function verifyReviewHandoff({ rpc, reviewState, workflowId, order, currentStatus, onUpdate }) {
-      if (!workflowId || !rpc || reviewState.busy || !String(reviewState.reportText || '').trim()) return
+      if (!canVerifyReviewReport(reviewState, workflowId, rpc)) return
       onUpdate({ busy: true, error: '' })
       void callRpc(rpc, 'verifyReviewReport', {
         workflowId,
         reportText: String(reviewState.reportText || ''),
       }).then((res) => {
-        onUpdate({
-          busy: false,
-          error: '',
-          order: res?.order || order,
-          statusText: res?.order?.status || currentStatus,
-          verifyResult: res?.verification || null,
-        })
+        onUpdate(reviewVerifyResultPatch(res, order, currentStatus))
       }).catch((err) => {
         onUpdate({ busy: false, error: err?.message || '校验评审报告失败。' })
       })
@@ -5924,29 +5947,46 @@ function normalizeRichDescription(rawDescription, rawFormatType = null) {
       )
     }
 
+    function prConfirmActionMode(cloneState) {
+      return cloneState.prActionMode === 'modify' ? 'modify' : 'review'
+    }
+
+    function prConfirmOrgId(pr, data, selectedOrganizationId) {
+      return pr.organizationId || data?.selectedOrganizationId || selectedOrganizationId
+    }
+
+    function prConfirmBranches(detail, pr) {
+      return {
+        prBranch: detail?.sourceBranch || pr.sourceBranch || '',
+        targetBranch: detail?.targetBranch || pr.targetBranch || '',
+      }
+    }
+
+    function prConfirmModelSelection(modelCatalogState, sessionModel) {
+      return resolveEffectiveModelSelection(
+        modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
+        sessionModel,
+      )
+    }
+
     function buildPrConfirmSubmission({ cloneState, data, selectedOrganizationId, account, modelCatalogState, sessionModel }) {
       const pr = cloneState.pr
-      const detail = cloneState.detail || null
-      const prActionMode = cloneState.prActionMode === 'modify' ? 'modify' : 'review'
+      const prActionMode = prConfirmActionMode(cloneState)
       return {
         pr,
-        detail,
+        detail: cloneState.detail || null,
         prActionMode,
         workflowMode: prActionMode === 'modify' ? 'pr-modify' : 'pr-review',
         finalDraft: String(cloneState.promptDraft || '').trim(),
         workflowId: cloneState.workflowId || '',
         workflowStatus: cloneState.workflowStatus,
         promptSourcePath: cloneState.promptSourcePath || '',
-        modelSelection: resolveEffectiveModelSelection(
-          modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
-          sessionModel,
-        ),
+        modelSelection: prConfirmModelSelection(modelCatalogState, sessionModel),
         accountId: account.id,
         platform: account.platform,
-        orgId: pr.organizationId || data?.selectedOrganizationId || selectedOrganizationId,
+        orgId: prConfirmOrgId(pr, data, selectedOrganizationId),
         repoId: pr.repositoryId || pr.repositoryName || '',
-        prBranch: detail?.sourceBranch || pr.sourceBranch || '',
-        targetBranch: detail?.targetBranch || pr.targetBranch || '',
+        ...prConfirmBranches(cloneState.detail, pr),
       }
     }
 
@@ -6055,6 +6095,24 @@ function normalizeRichDescription(rawDescription, rawFormatType = null) {
       return { aborted: controller.signal.aborted, primaryWorkspace }
     }
 
+    function activePrDispatchStatus(savedOrder, prPreStatus, prActionMode) {
+      return resolveActiveDispatchStatus(
+        savedOrder?.status || prPreStatus,
+        prActionMode === 'modify' ? '研发中' : '待质量评审',
+      )
+    }
+
+    function activePrDispatchWorkspace(readyRepos, prBranch) {
+      return {
+        path: readyRepos[0]?.targetDir || '',
+        branch: readyRepos[0]?.branch || prBranch,
+      }
+    }
+
+    function activePrDispatchReason(prActionMode) {
+      return prActionMode === 'modify' ? 'PR 隔离修改会话已启动' : 'PR 只读评审会话已启动'
+    }
+
     async function saveActivePrDispatchOrder({
       rpc,
       controller,
@@ -6071,15 +6129,9 @@ function normalizeRichDescription(rawDescription, rawFormatType = null) {
         order: {
           workflowId: resolvedWorkflowId,
           mode: submission.workflowMode,
-          status: resolveActiveDispatchStatus(
-            savedOrder?.status || prPreStatus,
-            submission.prActionMode === 'modify' ? '研发中' : '待质量评审',
-          ),
+          status: activePrDispatchStatus(savedOrder, prPreStatus, submission.prActionMode),
           baseBranch: submission.targetBranch || 'origin/master',
-          workspace: {
-            path: readyRepos[0]?.targetDir || '',
-            branch: readyRepos[0]?.branch || submission.prBranch,
-          },
+          workspace: activePrDispatchWorkspace(readyRepos, submission.prBranch),
           prompt: {
             kind: 'pr-handle',
             rendered: submission.finalDraft,
@@ -6087,7 +6139,7 @@ function normalizeRichDescription(rawDescription, rawFormatType = null) {
             confirmedAt: new Date().toISOString(),
           },
         },
-        transitionReason: submission.prActionMode === 'modify' ? 'PR 隔离修改会话已启动' : 'PR 只读评审会话已启动',
+        transitionReason: activePrDispatchReason(submission.prActionMode),
       }, controller.signal).catch(() => null)
     }
 

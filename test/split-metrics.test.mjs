@@ -3,6 +3,66 @@ import assert from 'node:assert/strict'
 import { readFile, readdir } from 'node:fs/promises'
 
 const LIMIT = 50
+const NEST_LIMIT = 3
+const CC_LIMIT = 10
+
+function maskCommentsAndStrings(text) {
+  let out = '', quote = '', i = 0
+  while (i < text.length) {
+    const c = text[i], n = text[i + 1]
+    if (quote) {
+      if (c === '\\') { out += '  '; i += 2; continue }
+      if (c === quote) quote = ''
+      out += ' '; i += 1; continue
+    }
+    if (c === '/' && n === '/') {
+      while (i < text.length && text[i] !== '\n') { out += ' '; i += 1 }
+      continue
+    }
+    if (c === '/' && n === '*') {
+      out += '  '; i += 2
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) {
+        out += text[i] === '\n' ? '\n' : ' '; i += 1
+      }
+      i += 2; continue
+    }
+    if (c === '"' || c === "'" || c === '`') { quote = c; out += ' '; i += 1; continue }
+    out += c; i += 1
+  }
+  return out
+}
+
+// Standard metric (SonarQube/ESLint style): branch statements plus every
+// `&&`, `||`, `??` and ternary `?` count as decision points.
+function cyclomaticComplexity(body) {
+  const masked = maskCommentsAndStrings(body)
+  let score = 1
+  score += (masked.match(/\b(if|for|while|case|catch)\b/g) || []).length
+  score += (masked.match(/&&|\|\||\?\?/g) || []).length
+  score += (masked.match(/\?(?![.?])/g) || []).length
+  return score
+}
+
+function maxControlNesting(body) {
+  const masked = maskCommentsAndStrings(body)
+  const tokens = masked.match(/\b(if|else|for|while|switch|try|catch|finally|do)\b|[{}]/g) || []
+  const stack = []
+  let pending = false
+  let max = 0
+  for (const token of tokens) {
+    if (token === '{') {
+      stack.push(pending ? 'c' : 'p')
+      pending = false
+      max = Math.max(max, stack.filter(item => item === 'c').length)
+    } else if (token === '}') {
+      stack.pop()
+      pending = false
+    } else {
+      pending = true
+    }
+  }
+  return max
+}
 
 function measureFunction(lines, name) {
   const declaration = new RegExp(`^(\\s*)(?:async\\s+)?function\\s+${name}\\b`)
@@ -22,7 +82,13 @@ function measureFunction(lines, name) {
     const close = findMatchingParen(signature, open)
     const rawParams = signature.slice(open + 1, close).trim()
     const paramCount = rawParams ? countTopLevelCommas(rawParams) + 1 : 0
-    return { lineCount: end - start + 1, paramCount }
+    const body = lines.slice(start, end + 1).join('\n')
+    return {
+      lineCount: end - start + 1,
+      paramCount,
+      maxNesting: maxControlNesting(body),
+      cc: cyclomaticComplexity(body),
+    }
   }
   assert.fail(`function not found: ${name}`)
 }
@@ -71,7 +137,13 @@ const clientFunctions = [
   'renderIntegrationMergeAuthorization',
   'renderIntegrationControls',
   'reviewHandoffDerived',
+  'reviewHandoffCore',
+  'reviewHandoffDisplay',
   'reviewHandoffTitle',
+  'reviewHandoffTaskName',
+  'reviewHandoffPreparedPatch',
+  'canVerifyReviewReport',
+  'reviewVerifyResultPatch',
   'generateReviewHandoff',
   'verifyReviewHandoff',
   'copyReviewHandoffPrompt',
@@ -81,6 +153,10 @@ const clientFunctions = [
   'renderReviewHandoffPrompt',
   'renderReviewHandoffVerify',
   'buildPrConfirmSubmission',
+  'prConfirmActionMode',
+  'prConfirmOrgId',
+  'prConfirmBranches',
+  'prConfirmModelSelection',
   'savePrDispatchOrder',
   'cloneConfirmedPrRepo',
   'resumeConfirmedPrWorkspacePrompt',
@@ -88,6 +164,9 @@ const clientFunctions = [
   'showConfirmedPrCloneFailure',
   'openConfirmedPrWorkspaces',
   'saveActivePrDispatchOrder',
+  'activePrDispatchStatus',
+  'activePrDispatchWorkspace',
+  'activePrDispatchReason',
   'showConfirmedPrWorkspaceFailure',
   'showConfirmedPrSubmissionFailure',
   'beginConfirmedPrSubmission',
@@ -119,9 +198,11 @@ async function sourceLinesFor(files) {
 async function assertMeasurements(files, names, label) {
   const lines = await sourceLinesFor(files)
   for (const name of names) {
-    const { lineCount, paramCount } = measureFunction(lines, name)
+    const { lineCount, paramCount, maxNesting, cc } = measureFunction(lines, name)
     assert.ok(lineCount <= LIMIT, `${label}:${name} is ${lineCount} lines (limit ${LIMIT})`)
     assert.ok(paramCount <= 3, `${label}:${name} has ${paramCount} positional parameters (limit 3)`)
+    assert.ok(maxNesting <= NEST_LIMIT, `${label}:${name} nests control flow ${maxNesting} deep (limit ${NEST_LIMIT})`)
+    assert.ok(cc <= CC_LIMIT, `${label}:${name} has cyclomatic complexity ${cc} (limit ${CC_LIMIT})`)
   }
 }
 

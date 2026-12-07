@@ -27,10 +27,30 @@ export function defaultWorkflowDir(baseDir = defaultProjectBaseDir()) {
   return path.join(path.resolve(baseDir), '.agent-workflows')
 }
 
+const WORKFLOW_ID_MAX_LENGTH = 120
+
 export function sanitizeWorkflowId(value) {
   const cleaned = String(value || '').trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
   if (!cleaned || cleaned === '.' || cleaned === '..') return `wf-${Date.now()}`
-  return cleaned.slice(0, 120)
+  if (cleaned.length <= WORKFLOW_ID_MAX_LENGTH) return cleaned
+  // Overlong ids must not silently collide: readable head + hash of the full cleaned id.
+  const digest = crypto.createHash('sha1').update(cleaned).digest('hex').slice(0, 8)
+  const head = cleaned.slice(0, WORKFLOW_ID_MAX_LENGTH - digest.length - 1).replace(/-+$/g, '')
+  return `${head}-${digest}`
+}
+
+const INTEGRATION_ARRAY_KEYS = ['blockedBy', 'frontier', 'mergedSlices', 'slices', 'blockedSlices']
+
+function assertValidIntegrationGraph(integration) {
+  if (integration === undefined || integration === null) return
+  if (typeof integration !== 'object' || Array.isArray(integration)) {
+    throw storeError('invalid-integration-graph', 'integration 必须是对象。')
+  }
+  for (const key of INTEGRATION_ARRAY_KEYS) {
+    if (integration[key] !== undefined && !Array.isArray(integration[key])) {
+      throw storeError('invalid-integration-graph', `integration.${key} 必须是数组。`)
+    }
+  }
 }
 
 export function buildDefaultWorkflowId({ platform = 'codeup', kind = 'task-start', target = {} } = {}) {
@@ -183,7 +203,9 @@ function mergeOrder(existing, orderInput, { workflowId, mode, nextStatus, now, t
 
 async function saveOrder(context, orderInput, { expectedRevision = null, transitionReason = '' } = {}) {
   if (!orderInput || typeof orderInput !== 'object') throw storeError('bad-request', '派工单内容必须是对象。')
-  const workflowId = sanitizeWorkflowId(orderInput.workflowId || buildDefaultWorkflowId(orderInput))
+  assertValidIntegrationGraph(orderInput.integration)
+  const requestedWorkflowId = String(orderInput.workflowId || '').trim()
+  const workflowId = sanitizeWorkflowId(requestedWorkflowId || buildDefaultWorkflowId(orderInput))
   const existing = await loadOrder(context, workflowId)
   assertRevision(existing, expectedRevision, workflowId)
   const mode = orderInput.mode || existing?.mode || (orderInput.kind === 'pr-handle' ? 'pr-review' : 'direct')
@@ -195,6 +217,10 @@ async function saveOrder(context, orderInput, { expectedRevision = null, transit
   await assertOrderSaveGuards(context, { existing, workflowId, orderInput, mode, nextStatus })
   const now = new Date().toISOString()
   const merged = mergeOrder(existing, orderInput, { workflowId, mode, nextStatus, now, transitionReason })
+  // Surface sanitized-id adjustments instead of silently rewriting the requested id.
+  if (requestedWorkflowId && requestedWorkflowId !== workflowId) {
+    merged.requestedWorkflowId = requestedWorkflowId
+  }
   const filePath = context.orderPath(workflowId)
   await writeJsonAtomic(filePath, merged)
   return { workflowId, filePath, order: merged }

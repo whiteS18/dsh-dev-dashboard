@@ -180,31 +180,54 @@
       return { label: t('cloneStatusFailed'), className: `${CN}__issueBadgeTypeBug` }
     }
 
-    function reviewHandoffDerived(reviewState) {
+    function reviewHandoffCore(reviewState) {
       const issue = reviewState.issue || {}
-      const detail = reviewState.detail || issue
       const order = reviewState.order || null
-      const packet = reviewState.packet || order?.review?.packet || null
-      const topology = reviewState.topology === 'dual-bot' ? 'dual-bot' : 'single-agent'
-      const workflowId = order?.workflowId || reviewState.workflowId || ''
       return {
         issue,
-        detail,
+        detail: reviewState.detail || issue,
         order,
-        packet,
+        packet: reviewState.packet || order?.review?.packet || null,
+      }
+    }
+
+    function reviewHandoffDisplay(reviewState, order, workflowId) {
+      return {
         fixedPrompt: reviewState.fixedPrompt || '',
         dualBotRequest: reviewState.dualBotRequest || '',
-        topology,
+        topology: reviewState.topology === 'dual-bot' ? 'dual-bot' : 'single-agent',
         workflowId,
         currentStatus: reviewState.statusText || order?.status || '',
         canGenerate: Boolean(workflowId && order && !reviewState.busy),
       }
     }
 
+    function reviewHandoffDerived(reviewState) {
+      const { issue, detail, order, packet } = reviewHandoffCore(reviewState)
+      const workflowId = order?.workflowId || reviewState.workflowId || ''
+      return { issue, detail, order, packet, ...reviewHandoffDisplay(reviewState, order, workflowId) }
+    }
+
     function reviewHandoffTitle(t, issue) {
       return issue.serialNumber
         ? `${t('reviewHandoffTitle')} · ${issue.serialNumber}`
         : t('reviewHandoffTitle')
+    }
+
+    function reviewHandoffTaskName(detail, issue) {
+      return detail.title || detail.subject || issue.title || issue.serialNumber || issue.id || ''
+    }
+
+    function reviewHandoffPreparedPatch(res, order) {
+      return {
+        busy: false,
+        error: '',
+        order: res?.order || order,
+        packet: res?.packet || null,
+        fixedPrompt: res?.fixedPrompt || '',
+        dualBotRequest: res?.dualBotRequest || '',
+        statusText: res?.status || res?.order?.status || '待质量评审',
+      }
     }
 
     function generateReviewHandoff({ rpc, reviewState, workflowId, topology, detail, issue, platform, order, canGenerate, onUpdate }) {
@@ -215,37 +238,37 @@
         specRef: reviewState.specRef || '',
         selfReportedVerification: reviewState.selfReportedVerification || '',
         topology,
-        taskName: detail.title || detail.subject || issue.title || issue.serialNumber || issue.id || '',
+        taskName: reviewHandoffTaskName(detail, issue),
         taskUrl: taskIssueUrl(platform, issue, detail),
       }).then((res) => {
-        onUpdate({
-          busy: false,
-          error: '',
-          order: res?.order || order,
-          packet: res?.packet || null,
-          fixedPrompt: res?.fixedPrompt || '',
-          dualBotRequest: res?.dualBotRequest || '',
-          statusText: res?.status || res?.order?.status || '待质量评审',
-        })
+        onUpdate(reviewHandoffPreparedPatch(res, order))
       }).catch((err) => {
         onUpdate({ busy: false, error: err?.message || '生成评审交接包失败。' })
       })
     }
 
+    function canVerifyReviewReport(reviewState, workflowId, rpc) {
+      return Boolean(workflowId && rpc && !reviewState.busy && String(reviewState.reportText || '').trim())
+    }
+
+    function reviewVerifyResultPatch(res, order, currentStatus) {
+      return {
+        busy: false,
+        error: '',
+        order: res?.order || order,
+        statusText: res?.order?.status || currentStatus,
+        verifyResult: res?.verification || null,
+      }
+    }
+
     function verifyReviewHandoff({ rpc, reviewState, workflowId, order, currentStatus, onUpdate }) {
-      if (!workflowId || !rpc || reviewState.busy || !String(reviewState.reportText || '').trim()) return
+      if (!canVerifyReviewReport(reviewState, workflowId, rpc)) return
       onUpdate({ busy: true, error: '' })
       void callRpc(rpc, 'verifyReviewReport', {
         workflowId,
         reportText: String(reviewState.reportText || ''),
       }).then((res) => {
-        onUpdate({
-          busy: false,
-          error: '',
-          order: res?.order || order,
-          statusText: res?.order?.status || currentStatus,
-          verifyResult: res?.verification || null,
-        })
+        onUpdate(reviewVerifyResultPatch(res, order, currentStatus))
       }).catch((err) => {
         onUpdate({ busy: false, error: err?.message || '校验评审报告失败。' })
       })

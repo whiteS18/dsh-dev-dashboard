@@ -29,6 +29,9 @@ function normalizeSliceGraph(rawSlices) {
     const sliceId = String(raw?.sliceId || '').trim()
     if (!sliceId) throw integrationError('invalid-integration-graph', '存在缺少 sliceId 的切片定义。')
     if (byId.has(sliceId)) throw integrationError('invalid-integration-graph', `重复的 sliceId：${sliceId}。`)
+    if (raw.blockedBy !== undefined && !Array.isArray(raw.blockedBy)) {
+      throw integrationError('invalid-integration-graph', `Slice ${sliceId} 的 blockedBy 必须是数组。`)
+    }
     const blockedBy = Array.isArray(raw.blockedBy)
       ? [...new Set(raw.blockedBy.map(v => String(v || '').trim()).filter(Boolean))]
       : []
