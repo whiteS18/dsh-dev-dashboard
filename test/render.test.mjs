@@ -2418,12 +2418,13 @@ test('confirm-prompt dialog uses enlarged modal layout with tall editable textar
 
   const widthRuleMatch = source.match(/\.\$\{CN\}__cloneModalConfirm\{([^}]*)\}/)
   assert.ok(widthRuleMatch, 'expected cloneModalConfirm width rule')
-  assert.match(widthRuleMatch[1], /width:min\(\d{3,}px,100%\)/)
+  assert.match(widthRuleMatch[1], /width:min\(\d{3,}px,(?:9[0-9]vw|100%)\)/)
+  assert.match(widthRuleMatch[1], /max-height:(?:[0-7]?\d|8[0-4])vh/, 'confirm dialog must stay well under viewport height so the close button stays clickable')
 
   const textareaRuleMatch = source.match(/\.\$\{CN\}__cloneModalConfirm \.\$\{CN\}__promptTextarea\{([^}]*)\}/)
   assert.ok(textareaRuleMatch, 'expected confirm textarea sizing rule')
   assert.match(textareaRuleMatch[1], /flex:1/)
-  assert.match(textareaRuleMatch[1], /min-height:(?:3[2-9]|[4-9]\d)\d0?px/)
+  assert.match(textareaRuleMatch[1], /min-height:(?:2[2-9]|[3-9]\d)\d0?px/)
 
   // The editable preview textarea renders more rows than the compact settings
   // editor. Both modals share one confirm-prompt section, so the row count

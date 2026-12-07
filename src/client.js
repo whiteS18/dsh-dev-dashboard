@@ -8018,11 +8018,11 @@ window.__ModuleLoader__.load({
 .${CN}__confirmText p{margin:2px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .${CN}__formActions{display:flex;justify-content:flex-end;gap:8px}
 .${CN}__promptModal{width:min(640px,100%)}
-.${CN}__cloneModalConfirm{width:min(820px,100%)}
+.${CN}__cloneModalConfirm{width:min(1100px,96vw);max-height:78vh}
 .${CN}__cloneModalConfirm .${CN}__modalBody{display:flex;flex-direction:column;min-height:0}
 .${CN}__cloneModalConfirm .${CN}__cloneModalBody{flex:1;min-height:0}
 .${CN}__cloneModalConfirm .${CN}__promptPreview{flex:1;min-height:0}
-.${CN}__cloneModalConfirm .${CN}__promptTextarea{flex:1;min-height:320px}
+.${CN}__cloneModalConfirm .${CN}__promptTextarea{flex:1;min-height:220px}
 .${CN}__promptSettingsBody,.${CN}__promptPreview{display:flex;flex-direction:column;gap:12px}
 .${CN}__modelPicker{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3));border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
 .${CN}__modelPickerLabel{flex:none;font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
@@ -8041,7 +8041,7 @@ window.__ModuleLoader__.load({
 .${CN}__workflowMetaRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
 .${CN}__integrationGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;padding-top:6px;border-top:0.5px dashed var(--dsw-alias-border-l3)}
 .${CN}__integrationAuthRow{grid-column:1 / -1}
-.${CN}__reviewModal{width:min(860px,100%)}
+.${CN}__reviewModal{width:min(1100px,96vw)}
 .${CN}__reviewSection{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3));border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
 .${CN}__promptToggleGroup{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:10px;border:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3));background:var(--dsw-alias-bg-layer-1)}
 .${CN}__checkboxRow{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);cursor:pointer;user-select:none}
