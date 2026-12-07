@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { copyFile, mkdir, readFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -27,16 +27,11 @@ for (const operation of patch) {
 }
 
 await mkdir(join(root, 'dist'), { recursive: true })
-await copyFile(join(root, 'src/index.js'), join(root, 'dist/index.js'))
-await copyFile(join(root, 'src/codeup.js'), join(root, 'dist/codeup.js'))
-await copyFile(join(root, 'src/github.js'), join(root, 'dist/github.js'))
-await copyFile(join(root, 'src/clone.js'), join(root, 'dist/clone.js'))
-await copyFile(join(root, 'src/issue-rpc.js'), join(root, 'dist/issue-rpc.js'))
-await copyFile(join(root, 'src/client.js'), join(root, 'dist/client.js'))
-assert.equal(await readFile(join(root, 'dist/index.js'), 'utf8'), await readFile(join(root, 'src/index.js'), 'utf8'))
-assert.equal(await readFile(join(root, 'dist/codeup.js'), 'utf8'), await readFile(join(root, 'src/codeup.js'), 'utf8'))
-assert.equal(await readFile(join(root, 'dist/github.js'), 'utf8'), await readFile(join(root, 'src/github.js'), 'utf8'))
-assert.equal(await readFile(join(root, 'dist/clone.js'), 'utf8'), await readFile(join(root, 'src/clone.js'), 'utf8'))
-assert.equal(await readFile(join(root, 'dist/issue-rpc.js'), 'utf8'), await readFile(join(root, 'src/issue-rpc.js'), 'utf8'))
-assert.equal(await readFile(join(root, 'dist/client.js'), 'utf8'), await readFile(join(root, 'src/client.js'), 'utf8'))
+const FILES = (await readdir(join(root, 'src'))).filter(file => file.endsWith('.js')).sort()
+for (const file of FILES) {
+  const relativeDist = `dist/${file}`
+  assert.ok(manifest.files.includes(relativeDist), `package.json files missing ${relativeDist}`)
+  await copyFile(join(root, `src/${file}`), join(root, relativeDist))
+  assert.equal(await readFile(join(root, relativeDist), 'utf8'), await readFile(join(root, `src/${file}`), 'utf8'))
+}
 console.log(`Built ${manifest.name}@${manifest.version}`)

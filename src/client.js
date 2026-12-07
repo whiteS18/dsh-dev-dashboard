@@ -122,9 +122,15 @@ window.__ModuleLoader__.load({
       cloneModalTitleStart: '开始任务',
       cloneModalTitleContinue: '继续任务',
       cloneLoading: '正在查询该任务关联的仓库，并以任务 ID 创建 git worktree…',
+      cloneLoadingWithBase: '正在查询该任务关联的仓库，并基于指定基线分支创建 git worktree…',
       cloneNoRepos: '该任务没有关联仓库，请先去关联。',
       cloneTargetDir: '目标目录',
       cloneBranchInfo: '开发分支',
+      cloneBaseBranchInfo: '基线分支',
+      baseBranchLabel: '基线分支（可选）',
+      baseBranchPlaceholder: '留空默认从主分支拉出（如 feat/xxx 或 origin/feat/xxx）',
+      baseBranchHint: '留空默认从主分支拉出；尚未创建任务分支/worktree 时按此基线分支创建，已创建则直接沿用。',
+      baseBranchClear: '清空基线分支',
       cloneStatusCloned: '克隆成功',
       cloneStatusExists: '已存在，已跳过',
       cloneStatusFailed: '克隆失败',
@@ -153,6 +159,7 @@ window.__ModuleLoader__.load({
       promptSettingsSaveError: '消息模板保存失败，请重试。',
       promptSettingsReadonly: '当前配置不可写，无法保存消息模板设置。',
       promptPreviewHint: '工作区已就绪。确认或修改以下消息后，将打开工作区、新建会话并发送给 AI：',
+      taskPromptPreviewHint: '确认或修改以下选项与消息后，将准备任务 worktree、打开工作区、新建会话并发送给 AI：',
       promptPreviewSend: '确认发送',
       promptPreviewSkip: '跳过发送，仅打开工作区',
       promptPreviewModel: '会话模型',
@@ -260,6 +267,50 @@ window.__ModuleLoader__.load({
       prTruncated: '结果可能不完整：仓库或 PR 数量较多，仅展示最近更新的部分结果。请选择单个仓库查看完整列表。',
       prStartModalTitle: '处理 PR',
       prStartLoading: '正在克隆该 PR 对应的仓库到 ~/project…',
+      workflowModeLabel: '施工模式',
+      workflowModeDirect: 'direct（独立单票 / 简单 Bug / hotfix，默认基于 origin/master）',
+      workflowModeIntegration: 'integration（多 Slice / 大 Spec，integration + slice 双 worktree）',
+      workflowOrderLabel: '派工单',
+      workflowStatusLabel: '当前状态',
+      workflowPromptSourceError: '无法读取提示词模板真源，已停止渲染（禁止回退到静态副本）。',
+      workflowPromptCustomNote: '说明：自定义模板仅覆盖正文，外层 v3 运行边界、云效状态上限与安全门禁不可绕过。',
+      workflowPromptLoading: '正在从真源加载默认提示词模板…',
+      integrationSlugLabel: 'Feature Slug',
+      integrationSlugPlaceholder: '如 order-v3（协调记录为 .agent-workflows/<slug>-integration.json）',
+      integrationBranchLabel: 'Integration 分支',
+      integrationBranchPlaceholder: '如 feat/order-v3-integration',
+      integrationSliceIdLabel: 'Slice ID',
+      integrationSliceIdPlaceholder: '如 s1',
+      integrationTriageLabel: 'Triage 状态',
+      integrationBlockedByLabel: 'Blocked by 前置切片（逗号分隔，可选）',
+      integrationBlockedByPlaceholder: '如 s0, s1（为空表示无前置阻塞）',
+      integrationMergedLabel: '已合入 integration 的切片（服务端真源，只读）',
+      integrationMergedPlaceholder: '无已合入切片',
+      integrationFrontierLabel: '当前 frontier（服务端真源，只读）',
+      integrationCircuitBreakerLabel: '熔断状态（服务端真源，只读）',
+      integrationMergeAuthLabel: '人工已授权本 Spec 内部 slice ↔ integration merge（仅记录授权，dashboard 不执行 merge）',
+      integrationMergeScopePlaceholder: '授权范围说明（如 s1-s3 内部合入）',
+      prActionModeLabel: 'PR 处理模式',
+      prActionModeReview: '纯评审（默认只读 · 独立 detached worktree）',
+      prActionModeModify: '需要修改代码（独立 worktree · 严禁直接修改主仓库）',
+      reviewHandoffAction: '质量评审交接',
+      reviewHandoffTitle: '独立只读质量评审交接',
+      reviewHandoffNoOrder: '该任务尚未生成派工单或尚未准备工作区，请先通过「开始/继续」创建派工单。',
+      reviewHandoffIsolationNotice: '施工上下文严禁自审自签。当前平台无法自动派生全新只读上下文，生成后派工单将置为「待质量评审」，请复制完整提示词到全新干净会话（或双 Bot 评审会话）执行独立只读评审。',
+      reviewSpecLabel: 'Spec 路径 / 链接（可选）',
+      reviewSpecPlaceholder: '如 HdbsSteveRogers/project/SPEC.md 或 .codex-tasks/.../SPEC.md',
+      reviewVerificationLabel: '研发自报验证（将自动标注为「待复核声明」，仅供参考）',
+      reviewVerificationPlaceholder: '填写实跑的 build/test/lint 命令、结果与总耗时…',
+      reviewTopologyLabel: '评审拓扑',
+      reviewTopologySingle: '单 Agent 干净会话（推荐）',
+      reviewTopologyDual: 'Orca 双 Bot（含 HEAD 一致性校验）',
+      reviewGenerateBtn: '生成独立只读评审交接包',
+      reviewCopyPromptBtn: '复制完整评审提示词',
+      reviewPromptOutputLabel: '固定只读评审提示词（粘贴到全新干净会话）',
+      reviewDualRequestLabel: 'Orca 双 Bot 评审请求模板',
+      reviewVerifyTitle: '校验评审报告（HEAD 与只读一致性）',
+      reviewVerifyPlaceholder: '粘贴独立评审输出的四级结论报告（含评审分支、评审时 HEAD、结论、git status 前后对比）…',
+      reviewVerifyBtn: '校验报告并更新状态',
     }
 
     const en = {
@@ -363,9 +414,15 @@ window.__ModuleLoader__.load({
       cloneModalTitleStart: 'Start task',
       cloneModalTitleContinue: 'Continue task',
       cloneLoading: 'Checking associated repositories and creating a git worktree named after the task ID…',
+      cloneLoadingWithBase: 'Checking associated repositories and creating a git worktree from the specified base branch…',
       cloneNoRepos: 'This task has no associated repository. Please associate one first.',
       cloneTargetDir: 'Target directory',
       cloneBranchInfo: 'Development branch',
+      cloneBaseBranchInfo: 'Base branch',
+      baseBranchLabel: 'Base branch (optional)',
+      baseBranchPlaceholder: 'Leave blank for default branch (e.g. feat/xxx or origin/feat/xxx)',
+      baseBranchHint: 'Leave blank to branch from the default branch; used when creating a new task branch/worktree, reused as-is if already created.',
+      baseBranchClear: 'Clear base branch',
       cloneStatusCloned: 'Cloned',
       cloneStatusExists: 'Already exists (skipped)',
       cloneStatusFailed: 'Failed',
@@ -394,6 +451,7 @@ window.__ModuleLoader__.load({
       promptSettingsSaveError: 'Could not save message settings. Try again.',
       promptSettingsReadonly: 'Configuration is read-only, so message settings cannot be saved.',
       promptPreviewHint: 'Workspace is ready. Review or edit the message below, then open the workspace and send it to AI:',
+      taskPromptPreviewHint: 'Review or edit the options and message below. Confirming prepares the task worktree, opens the workspace, and sends it to AI:',
       promptPreviewSend: 'Send message',
       promptPreviewSkip: 'Skip and open workspace only',
       promptPreviewModel: 'Session model',
@@ -501,6 +559,50 @@ window.__ModuleLoader__.load({
       prTruncated: 'Results may be incomplete because there are many repositories or pull requests. Select a single repository to see all PRs.',
       prStartModalTitle: 'Handle PR',
       prStartLoading: 'Cloning the PR repository to ~/project…',
+      workflowModeLabel: 'Execution mode',
+      workflowModeDirect: 'direct (single ticket / hotfix, default origin/master)',
+      workflowModeIntegration: 'integration (multi-slice Spec, integration + slice worktrees)',
+      workflowOrderLabel: 'Workflow order',
+      workflowStatusLabel: 'Status',
+      workflowPromptSourceError: 'Could not load prompt template truth-source; rendering stopped (no static fallback).',
+      workflowPromptCustomNote: 'Custom templates override only the body; v3 runtime boundaries and safety gates cannot be bypassed.',
+      workflowPromptLoading: 'Loading default prompt templates from truth-source…',
+      integrationSlugLabel: 'Feature slug',
+      integrationSlugPlaceholder: 'e.g. order-v3',
+      integrationBranchLabel: 'Integration branch',
+      integrationBranchPlaceholder: 'e.g. feat/order-v3-integration',
+      integrationSliceIdLabel: 'Slice ID',
+      integrationSliceIdPlaceholder: 'e.g. s1',
+      integrationTriageLabel: 'Triage status',
+      integrationBlockedByLabel: 'Blocked by slices (comma-separated, optional)',
+      integrationBlockedByPlaceholder: 'e.g. s0, s1',
+      integrationMergedLabel: 'Merged slices (server truth, read-only)',
+      integrationMergedPlaceholder: 'No merged slices',
+      integrationFrontierLabel: 'Current frontier (server truth, read-only)',
+      integrationCircuitBreakerLabel: 'Circuit breaker (server truth, read-only)',
+      integrationMergeAuthLabel: 'Owner authorized internal slice ↔ integration merge (recorded only; dashboard never merges)',
+      integrationMergeScopePlaceholder: 'Authorization scope',
+      prActionModeLabel: 'PR mode',
+      prActionModeReview: 'Review only (read-only detached worktree, default)',
+      prActionModeModify: 'Modify code (isolated worktree; never edit main repo)',
+      reviewHandoffAction: 'Review handoff',
+      reviewHandoffTitle: 'Independent read-only quality review handoff',
+      reviewHandoffNoOrder: 'No workflow order found for this task yet. Start or continue the task first.',
+      reviewHandoffIsolationNotice: 'Self-review is forbidden. Copy the generated prompt into a fresh clean read-only session; the workflow order is set to 待质量评审.',
+      reviewSpecLabel: 'Spec path / URL (optional)',
+      reviewSpecPlaceholder: 'e.g. .codex-tasks/.../SPEC.md',
+      reviewVerificationLabel: 'Self-reported verification (marked as unverified claim)',
+      reviewVerificationPlaceholder: 'Commands, real results, and duration…',
+      reviewTopologyLabel: 'Review topology',
+      reviewTopologySingle: 'Single-agent clean session',
+      reviewTopologyDual: 'Orca dual-Bot (with HEAD check)',
+      reviewGenerateBtn: 'Generate read-only review handoff',
+      reviewCopyPromptBtn: 'Copy full review prompt',
+      reviewPromptOutputLabel: 'Fixed read-only review prompt',
+      reviewDualRequestLabel: 'Orca dual-Bot review request',
+      reviewVerifyTitle: 'Verify review report (HEAD & read-only status)',
+      reviewVerifyPlaceholder: 'Paste the independent review report here…',
+      reviewVerifyBtn: 'Verify report & update status',
     }
 
     const PLATFORMS = [
@@ -1774,6 +1876,16 @@ window.__ModuleLoader__.load({
       )
     }
 
+    async function persistExistingWorkflowBlocked(rpc, workflowId, reason) {
+      if (!rpc || !workflowId) return null
+      const existing = await callRpc(rpc, 'getWorkflowOrder', { workflowId })
+      if (!existing?.order) return null
+      return callRpc(rpc, 'saveWorkflowOrder', {
+        order: { workflowId, status: '已阻塞', lastError: String(reason || '环境准备异常') },
+        transitionReason: String(reason || '环境准备异常'),
+      })
+    }
+
     function remoteValue(result) {
       if (result && typeof result === 'object' && 'ok' in result) {
         if (result.ok === false) {
@@ -1792,57 +1904,580 @@ window.__ModuleLoader__.load({
       }
     }
 
-    const DEFAULT_TASK_START_TEMPLATE = [
-      '/grill-with-docs 请按 Matt Pocock Skills 流程处理当前任务（{{serial}}）。',
-      '本会话只负责当前这一张任务，完成后即停止并汇报，不要自动领取或开启 .scratch/ 中的下一张任务。',
-      '先阅读 README、GLOSSARY.md、docs/adr/ 与 .scratch/ 现有产物，并按入口路由选择：仓库未初始化先 /setup-matt-pocock-skills（每仓库一次）；方向模糊或跨多会话先 /wayfinder；外部零散需求先 /triage；诡异难查 Bug 先 /diagnosing-bugs；若 .scratch/ 中已存在本任务对应的 spec 与工单，则直接仅实现当前这一张工单（用 /implement，不要用 /implement-spec 连续执行其他工单）；否则进入标准规划与拆单流程。',
-      '',
-      '任务信息：',
-      '{{meta}}',
-      '',
-      '任务描述：',
-      '{{description}}',
-      '',
-      '若本会话进入规划与拆单阶段，完成标准是术语/ADR 已沉淀、未决设计问题已用 /prototype 关闭、spec 与 tickets 已落盘，并输出可直接粘贴到新会话的启动语：',
-      '1. 用大白话逐个确认业务边界、交互细节和风险点；决策写入 GLOSSARY.md 与 docs/adr/。复杂 UI 或状态模型拿不准时可先 /prototype；需要独立目录/会话时用 /handoff 往返，只带回结论与 prototype/<name> 分支引用。',
-      '2. 收口后执行 /to-spec：Spec 只保存到本地 .scratch/<feature-slug>/spec.md，不在外部任务系统建父任务。',
-      '3. Spec 后复核：若仍有只能靠运行代码回答的 UI/状态模型问题，先 /prototype 关闭并把答案写回 spec；没有未决问题再继续。',
-      '4. 执行 /to-tickets：把 Spec 拆成按依赖排序的扁平工单，每个工单可在单次会话内完成并带验收标准；先列清单确认粒度与依赖，确认后创建平级独立任务并同步 .scratch/。',
-      '5. 输出新会话启动语：每张工单单独开会话，默认用 /implement <ticket> 只实现对应这一张工单（不要使用 /implement-spec 自动继续执行下一张工单）。启动语需要求 TDD、跑通 typecheck/lint/test/build、完成 /code-review，收尾在编码会话执行 /retro，完成后即停止并汇报，等待人工确认。',
-    ].join('\n')
-
-    const DEFAULT_TASK_CONTINUE_TEMPLATE = [
-      '请按 Matt Pocock Skills 流程继续当前这张进行中任务（{{serial}}）。本会话只负责当前这一张任务，完成后立即停止并汇报，不要自动领取或开启 .scratch/ 中的下一张任务。先检查 git 状态、当前分支、已有提交与未完成改动，并读取 .scratch/ 下的 spec.md 与当前任务对应工单，判断当前阶段后再行动：',
-      '',
-      '- 已有 spec+tickets 且当前任务实现未完成：本会话作为当前工单的编码会话，仅使用 /implement 实现当前这一张工单（不要使用 /implement-spec 连续执行其他工单）；完成 TDD、跑通 typecheck/lint/test/build 并完成 /code-review，完成后即停止并汇报，等待人工确认，不要自动开启下一张任务。',
-      '- 当前任务实现已完成待收尾：核对门禁全绿，执行 /retro，总结当前任务的改动、验证结果与建议的合并/tag，完成后停止，不要继续开启下一张任务。',
-      '- 缺 spec/tickets 或 spec 仍有未决设计问题：需求不清先 /grill-with-docs，收口后 /to-spec（只写 .scratch/<feature-slug>/spec.md）；未决 UI/状态模型问题先 /prototype（必要时 /handoff 往返）并写回 spec，再 /to-tickets，产出后输出按单票 /implement 执行的新会话启动语。',
-      '',
-      '任务信息：',
-      '{{meta}}',
-      '',
-      '任务描述：',
-      '{{description}}',
-    ].join('\n')
-
-    const DEFAULT_PR_HANDLE_TEMPLATE = [
-      '请按 Matt Pocock Skills 流程处理这个 {{platform}} Pull Request。先确认仓库状态并检出 PR 源分支（必要时拉取远端），再读取 diff、描述与关联任务，按改动类型选择最小充分流程：',
-      '',
-      '- 评审/验证：用 /code-review 对照 PR 描述、仓库规范与编码标准检查 diff；涉及诡异 Bug 或失败时先用 /diagnosing-bugs 建稳定复现。',
-      '- 需要修改：用 /tdd 逐片实现并跑通 typecheck/lint/test/build，完成后 /code-review；小改动可直接 /implement，跨会话大改动先 /to-spec + /to-tickets（spec 后有未决设计问题先 /prototype）并输出新会话启动语。',
-      '- 收尾：在当前会话执行 /retro，把重复踩坑沉淀为检查或规范；汇报评审结论、修改内容、验证命令与结果。',
-      '',
-      '除非 PR 描述或任务明确要求，不要 merge、push 或发布；完成后给我可粘贴的总结与下一步建议。',
-      '',
-      'PR 信息：',
-      '{{meta}}',
-      '',
-      'PR 描述：',
-      '{{description}}',
-    ].join('\n')
-
     const TASK_PROMPT_VARS = ['platform', 'title', 'serial', 'type', 'status', 'project', 'url', 'meta', 'description']
     const PR_PROMPT_VARS = ['platform', 'repo', 'title', 'serial', 'state', 'sourceBranch', 'targetBranch', 'branches', 'author', 'reviewers', 'url', 'meta', 'description']
+
+    function resolvePreDispatchStatus(currentStatus) {
+      if (currentStatus === '研发中' || currentStatus === '整改中') return currentStatus
+      if (currentStatus === '待质量评审' || currentStatus === '待确认') return currentStatus
+      return '待派发'
+    }
+
+    function resolveActiveDispatchStatus(currentStatus, fallbackStatus = '研发中') {
+      if (currentStatus === '整改中') return '整改中'
+      if (fallbackStatus === '研发中' && (currentStatus === '待质量评审' || currentStatus === '待确认')) {
+        return '整改中'
+      }
+      return fallbackStatus
+    }
+
+    function defaultIntegrationForm(seed = null) {
+      const src = seed && typeof seed === 'object' ? seed : {}
+      const blockedList = Array.isArray(src.blockedBy) ? src.blockedBy : []
+      const mergedList = Array.isArray(src.mergedSlices) ? src.mergedSlices : []
+      return {
+        featureSlug: String(src.featureSlug || '').trim(),
+        integrationBranch: String(src.integrationBranch || '').trim(),
+        integrationBaseBranch: String(src.integrationBaseBranch || 'origin/master').trim() || 'origin/master',
+        sliceId: String(src.sliceId || '').trim(),
+        triageRole: String(src.triageRole || 'ready-for-agent').trim() || 'ready-for-agent',
+        blockedByText: typeof src.blockedByText === 'string' ? src.blockedByText : blockedList.join(', '),
+        mergedSlicesText: typeof src.mergedSlicesText === 'string' ? src.mergedSlicesText : mergedList.join(', '),
+        frontierText: typeof src.frontierText === 'string'
+          ? src.frontierText
+          : (Array.isArray(src.frontier) ? src.frontier.join(', ') : ''),
+        circuitBreakerText: typeof src.circuitBreakerText === 'string'
+          ? src.circuitBreakerText
+          : (src.circuitBreaker?.tripped ? `已触发：${src.circuitBreaker.reason || '硬熔断'}` : ''),
+        internalMergeAuthorized: Boolean(src.internalMergeAuthorized ?? src.internalMergeAuthorization?.authorized),
+        internalMergeScope: String(src.internalMergeScope || src.internalMergeAuthorization?.scope || '').trim(),
+      }
+    }
+
+    const MARKDOWN_HEADING_RE = /^\s{0,3}#{1,6}\s/
+    const BLOCKED_BY_LABEL = '(?:block(?:ed)?\\s*[-_\\s]?by|前置切片|前置依赖|依赖切片|阻塞于|阻塞)'
+    const BLOCKED_BY_HEADING_RE = new RegExp(`^\\s{0,3}#{1,6}\\s*[*_]*\\s*${BLOCKED_BY_LABEL}(?=\\s*$|[\\s:：*_(（【|—-、])`, 'i')
+    const BLOCKED_BY_INLINE_RE = new RegExp(`^\\s*(?:[-*+>]+\\s*|\\d+\\.\\s*)*(?:\\*\\*|__)?\\s*${BLOCKED_BY_LABEL}\\s*(?:\\*\\*|__)?\\s*[:：]`, 'i')
+    const SLICE_REF_RE = /\[slice\s*(\d+)\]|\bslice\s*(\d+)|\bslice[-_]\d+\b|\bs\d+\b|#\d+|\b[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9]+)+\b/gi
+
+    // to-issues/to-tickets 以 `[SliceN]` 前缀平级建单，coordination 里对应 sliceId 为 `sN`。
+    function sliceIdFromSliceTitle(title) {
+      const match = String(title || '').match(/^\s*\[\s*slice\s*(\d+)\s*\]/i)
+      return match ? `s${match[1]}` : ''
+    }
+
+    // 描述中的 Blocked by 通常引用兄弟工单（编号或链接）。能映射到已加载
+    // 工单时换算成它的 [SliceN] -> sN；映射不上时保留原文，交由人工在表单里改。
+    function buildSliceSerialResolver(items) {
+      const list = Array.isArray(items) ? items : []
+      return (rawRef) => {
+        const token = String(rawRef || '').trim().replace(/^#/, '')
+        if (!token) return ''
+        const found = list.find(item => String(item?.serialNumber || '').trim().replace(/^#/, '') === token)
+        return found ? sliceIdFromSliceTitle(found.title || found.subject) : ''
+      }
+    }
+
+    function blockedByRefsFromDescription(rawDescription, formatType, resolveSerialRef) {
+      const normalized = normalizeRichDescription(rawDescription, formatType)
+      const lines = String(normalized.description || '').split(/\r?\n/)
+      const fragments = []
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index]
+        const inline = line.match(BLOCKED_BY_INLINE_RE)
+        if (inline) {
+          fragments.push(line.slice(inline[0].length))
+          continue
+        }
+        if (BLOCKED_BY_HEADING_RE.test(line)) {
+          const sameLine = line.replace(BLOCKED_BY_HEADING_RE, '').replace(/^[*_:\s：]+|[*_]+$/g, '')
+          if (sameLine.trim()) fragments.push(sameLine)
+          for (let cursor = index + 1; cursor < lines.length && !MARKDOWN_HEADING_RE.test(lines[cursor]); cursor += 1) {
+            fragments.push(lines[cursor])
+          }
+        }
+      }
+      const refs = []
+      const push = (value) => {
+        const cleaned = String(value || '').trim()
+        if (cleaned && !refs.includes(cleaned)) refs.push(cleaned)
+      }
+      for (const fragment of fragments) {
+        for (const match of fragment.matchAll(SLICE_REF_RE)) {
+          if (match[1] || match[2]) push(`s${match[1] || match[2]}`)
+          else if (/^(?:#\d+|[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9]+)+)$/.test(match[0])) {
+            const resolved = typeof resolveSerialRef === 'function' ? resolveSerialRef(match[0]) : ''
+            push(resolved || match[0])
+          } else push(match[0])
+        }
+      }
+      return refs
+    }
+
+    // 仅在 blockedByText 为空时从描述预填；coordination 真源与人工编辑优先。
+    function seedIntegrationFormFromDescription(form, { detail = null, issue = null, items = [] } = {}) {
+      const clean = defaultIntegrationForm(form)
+      if (clean.blockedByText.trim()) return clean
+      const description = detail?.description || issue?.description || ''
+      const formatType = detail?.formatType || issue?.formatType || null
+      const refs = blockedByRefsFromDescription(description, formatType, buildSliceSerialResolver(items))
+      return refs.length ? { ...clean, blockedByText: refs.join(', ') } : clean
+    }
+
+    // 云效终态驱动派工单收尾：阶段3=已自测/待验证、4=已完成/已关闭 → 已完成；5=已取消 → 已取消。
+    // 只尝试状态机允许的合法跳转，被拒绝时保持原状（例如研发中→已完成缺评审证据会被拦下）。
+    const TERMINAL_TICKET_DONE_NAMES = new Set([
+      '已自测', '已修复', '已验证', '已完成', '已关闭', '已解决',
+      'fixed', 'resolved', 'verified', 'done', 'closed', 'completed',
+    ])
+    const TERMINAL_TICKET_CANCELED_NAMES = new Set(['已取消', 'canceled', 'cancelled', 'not planned'])
+
+    function terminalTicketOrderStatus(detail, issue) {
+      const source = detail && typeof detail === 'object' ? detail : {}
+      const fallback = issue && typeof issue === 'object' ? issue : {}
+      const stageId = String(source.statusStageId || fallback.statusStageId || '').trim()
+      if (stageId === '5') return '已取消'
+      if (stageId === '3' || stageId === '4') return '已完成'
+      const name = String(
+        source.status?.name || source.status?.displayName || source.statusName
+        || fallback.status?.name || fallback.status?.displayName || fallback.statusName || '',
+      ).trim().toLowerCase()
+      if (TERMINAL_TICKET_CANCELED_NAMES.has(name)) return '已取消'
+      if (TERMINAL_TICKET_DONE_NAMES.has(name)) return '已完成'
+      return ''
+    }
+
+    async function reconcileOrderWithTerminalTicket(rpc, order, detail, issue, signal) {
+      if (!order || order.status === '已完成' || order.status === '已取消') return order
+      const target = terminalTicketOrderStatus(detail, issue)
+      if (!target || target === order.status) return order
+      try {
+        const saved = await callRpc(rpc, 'saveWorkflowOrder', {
+          order: { ...order, status: target },
+          transitionReason: `云效工单已到终态，派工单自动收尾为「${target}」`,
+        }, signal)
+        return saved?.order || order
+      } catch (_error) {
+        return order
+      }
+    }
+
+    function integrationFormFromCoordination(form, coordination) {
+      const clean = defaultIntegrationForm(form)
+      if (!coordination) return clean
+      const slice = (coordination.slices || []).find(item => item.sliceId === clean.sliceId)
+      return defaultIntegrationForm({
+        ...clean,
+        integrationBranch: coordination.integrationBranch || clean.integrationBranch,
+        integrationBaseBranch: coordination.integrationBaseBranch || 'origin/master',
+        triageRole: slice?.triageRole || clean.triageRole,
+        blockedByText: slice ? (slice.blockedBy || []).join(', ') : clean.blockedByText,
+        mergedSlicesText: (coordination.mergedSlices || []).join(', '),
+        frontierText: (coordination.frontier || []).join(', '),
+        circuitBreaker: coordination.circuitBreaker || null,
+        circuitBreakerText: coordination.circuitBreaker?.tripped
+          ? `已触发：${coordination.circuitBreaker.reason || '硬熔断'}`
+          : '未触发',
+        internalMergeAuthorization: coordination.internalMergeAuthorization || null,
+        internalMergeAuthorized: Boolean(coordination.internalMergeAuthorization?.authorized),
+        internalMergeScope: coordination.internalMergeAuthorization?.scope || '',
+      })
+    }
+
+    function deriveTaskModeSnapshot(previous, nextMode, items = []) {
+      if (previous.status !== 'confirm-prompt' || previous.submitting) return previous
+      const mode = nextMode === 'integration' ? 'integration' : 'direct'
+      let integration = defaultIntegrationForm(previous.integration)
+      let baseBranch = previous.baseBranch
+      if (mode === 'integration') {
+        integration = seedIntegrationFormFromDescription(integration, {
+          detail: previous.detail,
+          issue: previous.issue,
+          items,
+        })
+      }
+      if (mode === 'integration' && !integration.featureSlug) {
+        const rawSlug = String(previous.issue?.serialNumber || previous.issue?.id || 'feature')
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'feature'
+        integration = {
+          ...integration,
+          featureSlug: rawSlug,
+          integrationBranch: integration.integrationBranch || `feat/${rawSlug}-integration`,
+          sliceId: integration.sliceId
+            || sliceIdFromSliceTitle(previous.detail?.title || previous.issue?.title || previous.issue?.subject)
+            || 's1',
+          triageRole: integration.triageRole || 'ready-for-agent',
+        }
+        if (!baseBranch) baseBranch = integration.integrationBranch
+      }
+      return { ...previous, mode, baseBranch, integration, error: '' }
+    }
+
+    function taskPromptContextMatches(previous, snapshot) {
+      if (previous.status !== 'confirm-prompt' || previous.submitting || previous.mode !== snapshot.mode) return false
+      if (previous.issue?.id !== snapshot.issue?.id) return false
+      return snapshot.mode !== 'integration'
+        || previous.integration?.featureSlug === snapshot.integration?.featureSlug
+    }
+
+    function applyIntegrationTruth(previous, snapshot) {
+      if (!taskPromptContextMatches(previous, snapshot)) return previous
+      return { ...previous, integration: snapshot.integration, baseBranch: snapshot.baseBranch, error: '' }
+    }
+
+    function applyTaskPromptResult(previous, snapshot, rendered) {
+      if (!taskPromptContextMatches(previous, snapshot)) return previous
+      return {
+        ...previous,
+        integration: snapshot.integration,
+        baseBranch: snapshot.baseBranch,
+        promptDraft: rendered?.rendered || rendered?.prompt || previous.promptDraft,
+        workflowId: rendered?.workflowId || previous.workflowId,
+        promptSourcePath: rendered?.sourcePath || previous.promptSourcePath,
+      }
+    }
+
+    function buildTaskPromptRequest(snapshot, account, autoPrompt) {
+      const worktreeBranch = buildTaskWorktreeBranch(snapshot.issue)
+      const integration = snapshot.mode === 'integration'
+        ? buildIntegrationPayloadFromForm(snapshot.integration, worktreeBranch)
+        : null
+      return {
+        accountId: account.id,
+        platform: account.platform,
+        kind: snapshot.actionKind === 'continue' ? 'task-continue' : 'task-start',
+        mode: snapshot.mode,
+        baseBranch: snapshot.baseBranch || '',
+        worktreeBranch,
+        issue: snapshot.issue,
+        detail: snapshot.detail || null,
+        autoPrompt: normalizeAutoPromptConfig(autoPrompt),
+        ...(integration ? { integration } : {}),
+        ...(snapshot.workflowId ? { workflowId: snapshot.workflowId } : {}),
+        validateGate: false,
+      }
+    }
+
+    function createTaskSubmission({ cloneState, sendPrompt, catalogState, sessionModel, organizationId, platform }) {
+      const issue = cloneState.issue
+      const actionKind = cloneState.actionKind
+      const mode = cloneState.mode === 'integration' ? 'integration' : 'direct'
+      const worktreeBranch = buildTaskWorktreeBranch(issue)
+      const finalDraft = String(cloneState.promptDraft || '').trim()
+      const integrationPayload = mode === 'integration'
+        ? buildIntegrationPayloadFromForm(cloneState.integration, worktreeBranch)
+        : null
+      const validationError = mode === 'integration'
+        ? validateIntegrationFormClient(cloneState.integration, worktreeBranch)
+        : ''
+      if (validationError) return { error: validationError }
+      const baseBranch = String(cloneState.baseBranch || '').trim()
+      const effectiveBaseBranch = mode === 'integration'
+        ? (integrationPayload?.integrationBranch || baseBranch)
+        : baseBranch
+      return {
+        issue,
+        detail: cloneState.detail || null,
+        actionKind,
+        promptKind: actionKind === 'continue' ? 'task-continue' : 'task-start',
+        mode,
+        worktreeBranch,
+        baseBranch,
+        effectiveBaseBranch,
+        recordedBaseBranch: effectiveBaseBranch || 'origin/master',
+        finalDraft,
+        promptText: sendPrompt ? finalDraft : '',
+        sendPrompt: Boolean(sendPrompt),
+        workflowId: cloneState.workflowId || '',
+        promptSourcePath: cloneState.promptSourcePath || '',
+        integration: cloneState.integration,
+        integrationPayload,
+        modelSelection: resolveEffectiveModelSelection(
+          catalogState.status === 'ready' ? catalogState.catalog : null,
+          sessionModel,
+        ),
+        organizationId,
+        platform,
+        preStatus: resolvePreDispatchStatus(cloneState.workflowStatus),
+      }
+    }
+
+    function taskOrderInput(context) {
+      const { issue, detail } = context
+      return {
+        ...(context.workflowId ? { workflowId: context.workflowId } : {}),
+        mode: context.mode,
+        status: context.preStatus,
+        baseBranch: context.recordedBaseBranch,
+        target: {
+          kind: 'issue', platform: context.platform, id: issue.id,
+          serialNumber: issue.serialNumber || '', title: issue.title || issue.subject || '',
+          url: taskIssueUrl(context.platform, issue, detail),
+        },
+        workspace: { branch: context.worktreeBranch },
+        prompt: {
+          kind: context.promptKind, rendered: context.finalDraft,
+          sourcePath: context.promptSourcePath, confirmedAt: new Date().toISOString(),
+        },
+        ...(context.integrationPayload ? { integration: context.integrationPayload } : {}),
+      }
+    }
+
+    async function persistTaskSubmission(context, runtime) {
+      const { controller, rpc } = runtime
+      // 复用一致性核对必须先于任何 coordination / 派工单写入。失败时由
+      // handleTaskSubmissionError 只对已存在工单落盘「已阻塞」，不新建工单。
+      await callRpc(rpc, 'preflightTaskSubmission', {
+        workflowId: context.workflowId,
+        taskId: context.issue.id,
+        serialNumber: context.issue.serialNumber || '',
+        mode: context.mode,
+        baseBranch: context.effectiveBaseBranch || '',
+        worktreeBranch: context.worktreeBranch,
+        ...(context.integrationPayload ? { integration: context.integrationPayload } : {}),
+      }, controller.signal)
+      if (controller.signal.aborted) return null
+      const savedOrder = await callRpc(rpc, 'saveWorkflowOrder', {
+        order: taskOrderInput(context),
+        transitionReason: '人工确认派工单，准备施工环境',
+      }, controller.signal)
+      if (controller.signal.aborted) return null
+      const resolvedWorkflowId = savedOrder?.workflowId || context.workflowId
+      runtime.onPersisted(resolvedWorkflowId)
+      if (context.integrationPayload) {
+        const integration = context.integrationPayload
+        await callRpc(rpc, 'saveIntegrationCoordination', {
+          featureSlug: integration.featureSlug,
+          integrationBranch: integration.integrationBranch,
+          integrationBaseBranch: integration.integrationBaseBranch || 'origin/master',
+          slices: integration.slices,
+          internalMergeAuthorization: integration.internalMergeAuthorization,
+        }, controller.signal)
+        if (controller.signal.aborted) return null
+      }
+      const result = await callRpc(rpc, 'cloneRepos', {
+        accountId: runtime.account.id,
+        organizationId: context.organizationId,
+        issueId: context.issue.id,
+        worktreeBranch: context.worktreeBranch,
+        mode: context.mode,
+        ...(resolvedWorkflowId ? { workflowId: resolvedWorkflowId } : {}),
+        ...(context.effectiveBaseBranch ? { baseBranch: context.effectiveBaseBranch } : {}),
+        ...(context.integrationPayload ? { integration: context.integrationPayload } : {}),
+      }, controller.signal)
+      return controller.signal.aborted ? null : { savedOrder, resolvedWorkflowId, result }
+    }
+
+    function taskResultState(context, status, overrides = {}) {
+      return {
+        status,
+        issue: context.issue,
+        detail: context.detail,
+        actionKind: context.actionKind,
+        mode: context.mode,
+        baseBranch: context.baseBranch,
+        integration: context.integration,
+        workflowId: context.resolvedWorkflowId || context.workflowId,
+        workflowStatus: '待派发',
+        promptSourcePath: context.promptSourcePath,
+        baseDir: '',
+        results: [],
+        workspaceId: '',
+        promptDraft: '',
+        error: '',
+        submitting: false,
+        ...overrides,
+      }
+    }
+
+    function taskFailureMessage(failedRepos, t) {
+      const messages = failedRepos.map((item) => {
+        const reason = String(item.error || '').trim()
+        const label = item.name || item.path || ''
+        return reason && failedRepos.length > 1 && label ? `${label}: ${reason}` : reason
+      }).filter(Boolean)
+      return messages.join('\n') || t('clonePartialFailure')
+    }
+
+    async function handleTaskFailure(context, runtime, persisted) {
+      const { result, resolvedWorkflowId } = persisted
+      const results = persisted.result.results
+      const failedRepos = results.filter(item => item.status === 'failed')
+      const message = taskFailureMessage(failedRepos, runtime.t)
+      runtime.clearController()
+      await persistExistingWorkflowBlocked(
+        runtime.rpc,
+        resolvedWorkflowId,
+        `环境准备阻塞：${message}`,
+      ).catch(() => null)
+      runtime.setCloneState(previous => ({
+        ...previous,
+        ...taskResultState(context, 'confirm-prompt', {
+          workflowId: resolvedWorkflowId,
+          workflowStatus: '已阻塞',
+          baseDir: result?.baseDir || '',
+          results,
+          error: message,
+          promptDraft: previous.promptDraft,
+        }),
+      }))
+    }
+
+    async function markTaskActive(context, runtime, persisted) {
+      const { readyRepos } = persisted
+      if (!context.sendPrompt || !context.promptText || !persisted.resolvedWorkflowId) return
+      const { savedOrder, resolvedWorkflowId } = persisted
+      await callRpc(runtime.rpc, 'saveWorkflowOrder', {
+        order: {
+          workflowId: resolvedWorkflowId,
+          mode: context.mode,
+          status: resolveActiveDispatchStatus(savedOrder?.status || context.preStatus, '研发中'),
+          baseBranch: readyRepos[0]?.baseBranch || context.recordedBaseBranch,
+          workspace: {
+            path: readyRepos[0]?.targetDir || '',
+            branch: readyRepos[0]?.branch || context.worktreeBranch,
+          },
+          prompt: {
+            kind: context.promptKind, rendered: context.finalDraft,
+            sourcePath: context.promptSourcePath, confirmedAt: new Date().toISOString(),
+          },
+        },
+        transitionReason: '环境就绪，已派发新会话进入研发中',
+      }, runtime.controller.signal).catch(() => null)
+    }
+
+    async function openTaskWorkspaces(context, runtime, readyRepos) {
+      let primaryWorkspace = null
+      for (const repo of readyRepos) {
+        if (runtime.controller.signal.aborted) return undefined
+        const created = await runtime.workspaces.create({ path: repo.targetDir })
+        if (!primaryWorkspace && created?.workspaceId) primaryWorkspace = created
+      }
+      return runtime.controller.signal.aborted ? undefined : primaryWorkspace
+    }
+
+    async function openTaskSubmission(context, runtime, input) {
+      const { persisted, readyRepos } = input
+      const { result, resolvedWorkflowId } = persisted
+      context.resolvedWorkflowId = resolvedWorkflowId
+      runtime.setCloneState(taskResultState(context, 'opening-workspace', {
+        baseDir: result?.baseDir || '', results: readyRepos, promptDraft: context.promptText,
+      }))
+      try {
+        const primaryWorkspace = await openTaskWorkspaces(context, runtime, readyRepos)
+        if (primaryWorkspace === undefined) return
+        await markTaskActive(context, runtime, { ...persisted, readyRepos })
+        await runtime.finalize({
+          controller: runtime.controller,
+          issue: context.issue,
+          actionKind: context.actionKind,
+          baseBranch: context.baseBranch,
+          baseDir: result?.baseDir || '',
+          results: persisted.result.results,
+          workspaceId: primaryWorkspace?.workspaceId || '',
+          sendPrompt: Boolean(context.sendPrompt && context.promptText),
+          promptText: context.promptText,
+          modelSelection: context.modelSelection,
+        })
+      } catch (error) {
+        if (runtime.controller.signal.aborted) return
+        runtime.clearController()
+        const detail = error instanceof Error ? error.message : String(error || '')
+        await persistExistingWorkflowBlocked(runtime.rpc, resolvedWorkflowId, `工作区或会话异常：${detail}`).catch(() => null)
+        runtime.setCloneState(taskResultState(context, 'done', {
+          workflowStatus: '已阻塞', baseDir: result?.baseDir || '', results: persisted.result.results,
+          promptDraft: context.promptText, error: `${runtime.t('cloneWorkspaceError')} ${detail}`.trim(),
+        }))
+      }
+    }
+
+    async function executeTaskSubmission(context, runtime) {
+      const persisted = await persistTaskSubmission(context, runtime)
+      if (!persisted) return
+      const { result, resolvedWorkflowId } = persisted
+      const results = Array.isArray(result?.results) ? result.results : []
+      context.resolvedWorkflowId = resolvedWorkflowId
+      if (result?.empty || results.length === 0) {
+        runtime.clearController()
+        runtime.setCloneState(taskResultState(context, 'empty', {
+          workflowId: resolvedWorkflowId, baseDir: result?.baseDir || '',
+        }))
+        return
+      }
+      const readyRepos = results.filter(
+        item => (item.status === 'cloned' || item.status === 'exists') && item.targetDir,
+      )
+      if (results.some(item => item.status === 'failed') || readyRepos.length === 0) {
+        await handleTaskFailure(context, runtime, { ...persisted, result: { ...result, results } })
+        return
+      }
+      await openTaskSubmission(context, runtime, {
+        persisted: { ...persisted, result: { ...result, results } },
+        readyRepos,
+      })
+    }
+
+    async function handleTaskSubmissionError(runtime, workflowId, error) {
+      if (runtime.controller.signal.aborted) return
+      runtime.clearController()
+      const message = error?.code === 'host-not-loaded'
+        ? runtime.t('hostNotLoaded')
+        : (error.message || runtime.t('cloneError'))
+      await persistExistingWorkflowBlocked(runtime.rpc, workflowId, `环境准备异常：${message}`).catch(() => null)
+      runtime.setCloneState(previous => ({
+        ...previous,
+        status: 'confirm-prompt', submitting: false,
+        workflowId: workflowId || previous.workflowId,
+        workflowStatus: workflowId ? '已阻塞' : previous.workflowStatus,
+        error: message,
+      }))
+    }
+
+    function parseCsvTokens(text) {
+      return [...new Set(String(text || '').split(/[,，\s]+/).map(item => item.trim()).filter(Boolean))]
+    }
+
+    function buildIntegrationPayloadFromForm(form, sliceBranch) {
+      const clean = defaultIntegrationForm(form)
+      const blockedBy = parseCsvTokens(clean.blockedByText)
+      // 只提交用户明确编辑的切片。前置切片仅作为依赖引用出现，交给服务端
+      // coordination 真源维护；不得在这里生成空 blockedBy 覆盖磁盘依赖图。
+      const slices = clean.sliceId
+        ? [{ sliceId: clean.sliceId, branch: sliceBranch, triageRole: clean.triageRole, blockedBy }]
+        : []
+      return {
+        featureSlug: clean.featureSlug,
+        integrationBranch: clean.integrationBranch,
+        integrationBaseBranch: clean.integrationBaseBranch || 'origin/master',
+        sliceId: clean.sliceId,
+        sliceBranch,
+        triageRole: clean.triageRole,
+        blockedBy,
+        slices,
+        internalMergeAuthorized: clean.internalMergeAuthorized,
+        internalMergeScope: clean.internalMergeScope || (clean.internalMergeAuthorized ? '本 Spec 内部 slice 合入' : 'none'),
+        internalMergeAuthorization: {
+          authorized: clean.internalMergeAuthorized,
+          scope: clean.internalMergeScope || (clean.internalMergeAuthorized ? '本 Spec 内部 slice 合入' : 'none'),
+          authorizedAt: clean.internalMergeAuthorized ? new Date().toISOString() : '',
+          note: 'dashboard 不执行内部 merge，仅记录人工授权供 merger 使用',
+        },
+      }
+    }
+
+    function validateIntegrationFormClient(form, sliceBranch) {
+      const clean = defaultIntegrationForm(form)
+      if (!clean.featureSlug) return 'integration 模式必须填写 Feature Slug。'
+      if (!clean.integrationBranch) return 'integration 模式必须填写 Integration 分支。'
+      if (['master', 'main', 'test', 'origin/master', 'origin/main', 'origin/test'].includes(clean.integrationBranch.toLowerCase())) {
+        return `Integration 分支名称无效：${clean.integrationBranch}`
+      }
+      if (!clean.sliceId) return 'integration 模式必须填写当前 Slice ID。'
+      if (clean.triageRole !== 'ready-for-agent') {
+        return `切片 ${clean.sliceId} 的 triage 状态为「${clean.triageRole}」，仅 ready-for-agent 切片允许开工。`
+      }
+      if (sliceBranch && ['master', 'main', 'test'].includes(sliceBranch.toLowerCase())) {
+        return `slice 分支禁止指向发布分支：${sliceBranch}`
+      }
+      const merged = new Set(parseCsvTokens(clean.mergedSlicesText))
+      const waiting = parseCsvTokens(clean.blockedByText).filter(dep => !merged.has(dep))
+      if (waiting.length > 0) {
+        return `切片 ${clean.sliceId} 不在当前 frontier，仍有未合入的前置阻塞切片：${waiting.join(', ')}。`
+      }
+      return ''
+    }
 
     function normalizeAutoPromptConfig(raw) {
       const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
@@ -1853,12 +2488,6 @@ window.__ModuleLoader__.load({
         taskContinue: typeof source.taskContinue === 'string' ? source.taskContinue : '',
         prHandle: typeof source.prHandle === 'string' ? source.prHandle : '',
       }
-    }
-
-    function renderPromptTemplate(template, vars) {
-      return String(template || '').replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key) => (
-        Object.hasOwn(vars, key) ? String(vars[key] ?? '') : match
-      )).trim()
     }
 
     function canLaunchSessionPrompt(sessionRemote, uiWorkspace) {
@@ -1994,7 +2623,7 @@ window.__ModuleLoader__.load({
      * Host cannot list or select models, so older environments keep the exact
      * previous dialog layout.
      */
-    function renderSessionModelPicker({ t, catalogState, selection, onChange }) {
+    function renderSessionModelPicker({ t, catalogState, selection, onChange, disabled = false }) {
       const status = catalogState?.status || 'idle'
       if (status === 'idle' || status === 'unsupported') return null
       if (status === 'error') {
@@ -2032,7 +2661,7 @@ window.__ModuleLoader__.load({
             const decoded = decodeModelOptionValue(nextValue)
             onChange(decoded ? { provider: decoded.provider, model: decoded.model } : null)
           },
-          disabled: loading,
+          disabled: loading || disabled,
           ariaLabel: t('promptPreviewModel'),
           className: `${CN}__modelSelect`,
         }),
@@ -2051,6 +2680,7 @@ window.__ModuleLoader__.load({
                 ? { provider: effective.provider, model: effective.model, reasoningEffort: chosen }
                 : { provider: effective.provider, model: effective.model })
             },
+            disabled: loading || disabled,
             ariaLabel: t('promptPreviewReasoning'),
             className: `${CN}__effortSelect`,
           }),
@@ -2059,20 +2689,254 @@ window.__ModuleLoader__.load({
       return h('div', { className: `${CN}__modelPicker`, 'data-role': 'model-picker' }, row)
     }
 
-    /** Shared confirm-prompt editor: hint, model picker row, and the editable draft. */
-    function renderConfirmPromptSection({ t, promptDraft, onPromptDraftChange, catalogState, sessionModel, onSessionModelChange }) {
+    /** Optional base-branch input placed beside the session model picker inside the task confirm modal. */
+    function renderBaseBranchPicker({ t, value, onChange, disabled = false }) {
+      const current = typeof value === 'string' ? value : ''
+      return h('div', { className: `${CN}__baseBranchPicker`, 'data-role': 'base-branch-picker' },
+        h('div', { className: `${CN}__baseBranchRow` },
+          h('span', { className: `${CN}__modelPickerLabel` }, t('baseBranchLabel')),
+          h('div', { className: `${CN}__baseBranchWrap`, title: t('baseBranchHint') },
+            h('input', {
+              type: 'text',
+              className: `${CN}__searchInput ${CN}__baseBranchInput`,
+              value: current,
+              disabled: Boolean(disabled),
+              autoComplete: 'off',
+              spellCheck: false,
+              placeholder: t('baseBranchPlaceholder'),
+              'aria-label': t('baseBranchLabel'),
+              'data-role': 'base-branch-input',
+              title: t('baseBranchHint'),
+              onChange: event => onChange?.(event.target.value),
+            }),
+            current && !disabled && h('button', {
+              type: 'button',
+              className: `${CN}__baseBranchClear`,
+              'aria-label': t('baseBranchClear'),
+              'data-action': 'clear-base-branch',
+              title: t('baseBranchClear'),
+              onClick: () => onChange?.(''),
+            }, h(CloseIcon)),
+          ),
+        ),
+        h('p', { className: `${CN}__hint ${CN}__baseBranchHint` }, t('baseBranchHint')),
+      )
+    }
+
+    function renderWorkflowOrderMeta({ t, workflowId, workflowStatus }) {
+      return h('div', { className: `${CN}__workflowMetaRow`, 'data-role': 'workflow-order-meta' },
+        h('span', { className: `${CN}__hint` }, `${t('workflowOrderLabel')}：${workflowId}`),
+        h('span', { className: `${CN}__issueBadge ${CN}__issueBadgeRelation`, 'data-role': 'workflow-status-badge' }, `${t('workflowStatusLabel')}：${workflowStatus || '待派发'}`),
+      )
+    }
+
+    function renderIntegrationTextField({
+      t,
+      labelKey,
+      value,
+      placeholderKey = '',
+      dataRole,
+      disabled = false,
+      readOnly = false,
+      onChange = null,
+    }) {
+      return h('div', { className: `${CN}__field` },
+        h('label', null, t(labelKey)),
+        h('input', {
+          type: 'text',
+          className: `${CN}__searchInput`,
+          value,
+          disabled: Boolean(disabled),
+          ...(readOnly ? { readOnly: true } : {}),
+          'data-role': dataRole,
+          ...(placeholderKey ? { placeholder: t(placeholderKey) } : {}),
+          ...(onChange ? { onChange: event => onChange(event.target.value) } : {}),
+        }),
+      )
+    }
+
+    function renderIntegrationTriageField({ t, value, disabled, onChange }) {
+      const triageOptions = [
+        { value: 'ready-for-agent', label: 'ready-for-agent（可派发开工）' },
+        { value: 'needs-triage', label: 'needs-triage（待分流，禁止开工）' },
+        { value: 'ready-for-human', label: 'ready-for-human（需人工处理，禁止开工）' },
+        { value: 'needs-info', label: 'needs-info（缺信息，禁止开工）' },
+      ]
+      return h('div', { className: `${CN}__field` },
+        h('label', null, t('integrationTriageLabel')),
+        h(NativeSelect, {
+          value,
+          options: triageOptions,
+          onChange: nextRole => onChange(nextRole),
+          disabled: Boolean(disabled),
+          ariaLabel: t('integrationTriageLabel'),
+          className: `${CN}__integrationTriageSelect`,
+        }),
+      )
+    }
+
+    function renderIntegrationMergeAuthorization({ t, form, disabled, onChange }) {
+      return [
+        h('label', { key: 'merge-auth', className: `${CN}__checkboxRow ${CN}__integrationAuthRow` },
+          h('input', {
+            type: 'checkbox',
+            checked: Boolean(form.internalMergeAuthorized),
+            disabled: Boolean(disabled),
+            'data-role': 'integration-merge-auth-checkbox',
+            onChange: event => onChange({ internalMergeAuthorized: Boolean(event.target.checked) }),
+          }),
+          h('span', null, t('integrationMergeAuthLabel')),
+        ),
+        form.internalMergeAuthorized && h('input', {
+          key: 'merge-scope',
+          type: 'text',
+          className: `${CN}__searchInput`,
+          value: form.internalMergeScope,
+          disabled: Boolean(disabled),
+          'data-role': 'integration-merge-scope-input',
+          placeholder: t('integrationMergeScopePlaceholder'),
+          onChange: event => onChange({ internalMergeScope: event.target.value }),
+        }),
+      ]
+    }
+
+    function renderIntegrationControls({ t, form, disabled, onChange }) {
+      return h('div', { className: `${CN}__integrationGrid`, 'data-role': 'integration-controls' },
+        renderIntegrationTextField({ t, labelKey: 'integrationSlugLabel', value: form.featureSlug, placeholderKey: 'integrationSlugPlaceholder', dataRole: 'integration-slug-input', disabled, onChange: value => onChange({ featureSlug: value }) }),
+        renderIntegrationTextField({ t, labelKey: 'integrationBranchLabel', value: form.integrationBranch, placeholderKey: 'integrationBranchPlaceholder', dataRole: 'integration-branch-input', disabled, onChange: value => onChange({ integrationBranch: value }) }),
+        renderIntegrationTextField({ t, labelKey: 'integrationSliceIdLabel', value: form.sliceId, placeholderKey: 'integrationSliceIdPlaceholder', dataRole: 'integration-slice-input', disabled, onChange: value => onChange({ sliceId: value }) }),
+        renderIntegrationTriageField({ t, value: form.triageRole, disabled, onChange: value => onChange({ triageRole: value }) }),
+        renderIntegrationTextField({ t, labelKey: 'integrationBlockedByLabel', value: form.blockedByText, placeholderKey: 'integrationBlockedByPlaceholder', dataRole: 'integration-blockedby-input', disabled, onChange: value => onChange({ blockedByText: value }) }),
+        renderIntegrationTextField({ t, labelKey: 'integrationMergedLabel', value: form.mergedSlicesText, placeholderKey: 'integrationMergedPlaceholder', dataRole: 'integration-merged-input', disabled, readOnly: true }),
+        renderIntegrationTextField({ t, labelKey: 'integrationFrontierLabel', value: form.frontierText, dataRole: 'integration-frontier-input', disabled, readOnly: true }),
+        renderIntegrationTextField({ t, labelKey: 'integrationCircuitBreakerLabel', value: form.circuitBreakerText, dataRole: 'integration-circuit-breaker-input', disabled, readOnly: true }),
+        renderIntegrationMergeAuthorization({ t, form, disabled, onChange }),
+      )
+    }
+
+    function renderWorkflowModeControls({
+      t,
+      mode = 'direct',
+      onModeChange = null,
+      integration = null,
+      onIntegrationChange = null,
+      workflowId = '',
+      workflowStatus = '待派发',
+      disabled = false,
+    }) {
+      const modeOptions = [
+        { value: 'direct', label: t('workflowModeDirect') },
+        { value: 'integration', label: t('workflowModeIntegration') },
+      ]
+      const intForm = defaultIntegrationForm(integration)
+      const updateInt = (patch) => onIntegrationChange?.({ ...intForm, ...patch })
+      return h('div', { className: `${CN}__workflowPanel`, 'data-role': 'workflow-mode-panel' },
+        workflowId && renderWorkflowOrderMeta({ t, workflowId, workflowStatus }),
+        h('div', { className: `${CN}__baseBranchRow` },
+          h('span', { className: `${CN}__modelPickerLabel` }, t('workflowModeLabel')),
+          h(NativeSelect, {
+            value: mode === 'integration' ? 'integration' : 'direct',
+            options: modeOptions,
+            onChange: nextMode => onModeChange?.(nextMode === 'integration' ? 'integration' : 'direct'),
+            disabled: Boolean(disabled),
+            ariaLabel: t('workflowModeLabel'),
+            className: `${CN}__workflowModeSelect`,
+          }),
+        ),
+        mode === 'integration' && renderIntegrationControls({ t, form: intForm, disabled, onChange: updateInt }),
+      )
+    }
+
+    function renderPrActionModeControls({ t, prActionMode = 'review', onPrActionModeChange = null, workflowId = '', workflowStatus = '待派发', disabled = false }) {
+      const options = [
+        { value: 'review', label: t('prActionModeReview') },
+        { value: 'modify', label: t('prActionModeModify') },
+      ]
+      return h('div', { className: `${CN}__workflowPanel`, 'data-role': 'pr-mode-panel' },
+        workflowId && h('div', { className: `${CN}__workflowMetaRow`, 'data-role': 'workflow-order-meta' },
+          h('span', { className: `${CN}__hint` }, `${t('workflowOrderLabel')}：${workflowId}`),
+          h('span', { className: `${CN}__issueBadge ${CN}__issueBadgeRelation`, 'data-role': 'workflow-status-badge' }, `${t('workflowStatusLabel')}：${workflowStatus || '待派发'}`),
+        ),
+        h('div', { className: `${CN}__baseBranchRow` },
+          h('span', { className: `${CN}__modelPickerLabel` }, t('prActionModeLabel')),
+          h(NativeSelect, {
+            value: prActionMode === 'modify' ? 'modify' : 'review',
+            options,
+            onChange: next => onPrActionModeChange?.(next === 'modify' ? 'modify' : 'review'),
+            disabled: Boolean(disabled),
+            ariaLabel: t('prActionModeLabel'),
+            className: `${CN}__prActionModeSelect`,
+          }),
+        ),
+      )
+    }
+
+    /** Shared confirm-prompt editor: hint, optional mode/PR-mode/baseBranch & model picker rows, status/error, and editable draft. */
+    function renderConfirmPromptSection({
+      t,
+      promptDraft,
+      onPromptDraftChange,
+      catalogState,
+      sessionModel,
+      onSessionModelChange,
+      hintText = '',
+      showBaseBranch = false,
+      baseBranch = '',
+      onBaseBranchChange = null,
+      showWorkflowMode = false,
+      mode = 'direct',
+      onModeChange = null,
+      integration = null,
+      onIntegrationChange = null,
+      showPrActionMode = false,
+      prActionMode = 'review',
+      onPrActionModeChange = null,
+      workflowId = '',
+      workflowStatus = '待派发',
+      submitting = false,
+      submittingText = '',
+      error = '',
+    }) {
       return h('div', { className: `${CN}__promptPreview` },
-        h('p', { className: `${CN}__hint` }, t('promptPreviewHint')),
+        h('p', { className: `${CN}__hint` }, hintText || t('promptPreviewHint')),
+        showWorkflowMode && renderWorkflowModeControls({
+          t,
+          mode,
+          onModeChange,
+          integration,
+          onIntegrationChange,
+          workflowId,
+          workflowStatus,
+          disabled: Boolean(submitting),
+        }),
+        showPrActionMode && renderPrActionModeControls({
+          t,
+          prActionMode,
+          onPrActionModeChange,
+          workflowId,
+          workflowStatus,
+          disabled: Boolean(submitting),
+        }),
         renderSessionModelPicker({
           t,
           catalogState,
           selection: sessionModel,
           onChange: onSessionModelChange,
+          disabled: Boolean(submitting),
         }),
+        showBaseBranch && renderBaseBranchPicker({
+          t,
+          value: baseBranch,
+          onChange: onBaseBranchChange,
+          disabled: Boolean(submitting),
+        }),
+        submitting && submittingText && h('p', { className: `${CN}__status`, role: 'status' }, submittingText),
+        error && h('p', { className: `${CN}__error`, role: 'alert' }, error),
         h('textarea', {
           className: `${CN}__promptTextarea`,
           rows: 16,
           value: promptDraft,
+          disabled: Boolean(submitting),
           'aria-label': t('promptSettingsTemplateLabel'),
           onChange: event => onPromptDraftChange?.(event.target.value),
         }),
@@ -2080,7 +2944,7 @@ window.__ModuleLoader__.load({
     }
 
     /** Shared footer buttons for the confirm-prompt state of both clone modals. */
-    function buildConfirmPromptFooter({ t, promptDraft, onClose, onSkipSend, onConfirmSend }) {
+    function buildConfirmPromptFooter({ t, promptDraft, onClose, onSkipSend, onConfirmSend, submitting = false }) {
       return [
         h('button', {
           key: 'cancel',
@@ -2093,6 +2957,7 @@ window.__ModuleLoader__.load({
           type: 'button',
           className: `${CN}__button`,
           'data-action': 'skip-send-prompt',
+          disabled: Boolean(submitting),
           onClick: onSkipSend,
         }, t('promptPreviewSkip')),
         h('button', {
@@ -2100,7 +2965,7 @@ window.__ModuleLoader__.load({
           type: 'button',
           className: `${CN}__button ${CN}__buttonPrimary`,
           'data-action': 'confirm-send-prompt',
-          disabled: !promptDraft.trim(),
+          disabled: Boolean(submitting) || !promptDraft.trim(),
           onClick: onConfirmSend,
         }, t('promptPreviewSend')),
       ]
@@ -2139,97 +3004,69 @@ window.__ModuleLoader__.load({
       return sessionId
     }
 
-    function buildTaskSkillPrompt({ platform, issue, detail, actionKind = 'start', autoPrompt = null }) {
-      const source = detail && typeof detail === 'object' ? detail : {}
-      const fallback = issue && typeof issue === 'object' ? issue : {}
-      const pick = (key) => source[key] ?? fallback[key]
-      const title = pick('title') || pick('subject') || ''
-      const serial = pick('serialNumber') || pick('id') || ''
-      const typeName = pick('workitemType')?.name || pick('categoryId') || ''
-      const statusValue = pick('status')
-      const statusName = (typeof statusValue === 'object'
-        ? statusValue?.name || statusValue?.displayName
-        : statusValue) || pick('statusName') || pick('logicalStatus') || ''
-      const projectName = pick('space')?.name || pick('project')?.name || ''
-      const url = taskIssueUrl(platform, issue, detail)
-      const platformLabel = platform === 'github' ? 'GitHub' : 'Codeup（云效）'
-      const description = normalizeRichDescription(pick('description'), pick('formatType')).description.trim()
-      const meta = [
-        `- 平台：${platformLabel}`,
-        title ? `- 标题：${title}` : false,
-        serial ? `- 编号：${serial}` : false,
-        typeName ? `- 类型：${typeName}` : false,
-        statusName ? `- 状态：${statusName}` : false,
-        projectName ? `- 项目：${projectName}` : false,
-        url ? `- 链接：${url}` : false,
-      ].filter(Boolean).join('\n')
-      const config = normalizeAutoPromptConfig(autoPrompt)
-      const isContinue = actionKind === 'continue'
-      const customTemplate = isContinue ? config.taskContinue : config.taskStart
-      const template = customTemplate.trim()
-        ? customTemplate
-        : (isContinue ? DEFAULT_TASK_CONTINUE_TEMPLATE : DEFAULT_TASK_START_TEMPLATE)
-      return renderPromptTemplate(template, {
-        platform: platformLabel,
-        title,
-        serial,
-        type: typeName,
-        status: statusName,
-        project: projectName,
-        url,
-        meta,
-        description: description || '（无描述）',
-      })
+    /**
+     * Synchronize the `- 基线分支：<branch>` bullet inside the `任务信息：` meta block
+     * (and update the runtime boundary header's baseBranch if present) without
+     * overwriting any other text the user manually edited in the prompt draft.
+     */
+    function metaBlockRange(lines, start) {
+      let end = start
+      while (end < lines.length && /^\s*-\s+/.test(lines[end])) end += 1
+      return { start, end }
     }
 
-    function buildPrSkillPrompt({ platform, pr, detail, autoPrompt = null }) {
-      const source = detail && typeof detail === 'object' ? detail : {}
-      const fallback = pr && typeof pr === 'object' ? pr : {}
-      const pick = (key) => source[key] ?? fallback[key]
-      const title = pick('title') || ''
-      const serial = pick('serialNumber') || pick('id') || ''
-      const repoName = pick('repositoryName') || pick('repositoryId') || ''
-      const sourceBranch = pick('sourceBranch') || ''
-      const targetBranch = pick('targetBranch') || ''
-      const branches = (sourceBranch || targetBranch) ? `${sourceBranch || '—'} -> ${targetBranch || '—'}` : ''
-      const authorName = pick('author')?.name || ''
-      const reviewers = displayNames(pick('reviewers'))
-      const reviewersClean = reviewers && reviewers !== '—' ? reviewers : ''
-      const stateText = pick('state') || ''
-      const hasConflict = pick('hasConflict')
-      const external = prExternalLink(key => key, platform, pr, detail)
-      const url = external?.href || ''
-      const platformLabel = platform === 'github' ? 'GitHub' : 'Codeup（云效）'
-      const description = normalizeRichDescription(pick('description'), pick('formatType')).description.trim()
-      const meta = [
-        `- 平台：${platformLabel}`,
-        repoName ? `- 仓库：${repoName}` : false,
-        title ? `- 标题：${title}` : false,
-        serial ? `- 编号：${serial}` : false,
-        stateText ? `- 状态：${stateText}` : false,
-        branches ? `- 分支：${branches}` : false,
-        authorName ? `- 创建人：${authorName}` : false,
-        reviewersClean ? `- 评审人：${reviewersClean}` : false,
-        hasConflict === true ? '- 合并状态：存在冲突' : false,
-        url ? `- 链接：${url}` : false,
-      ].filter(Boolean).join('\n')
-      const config = normalizeAutoPromptConfig(autoPrompt)
-      const template = config.prHandle.trim() ? config.prHandle : DEFAULT_PR_HANDLE_TEMPLATE
-      return renderPromptTemplate(template, {
-        platform: platformLabel,
-        repo: repoName,
-        title,
-        serial,
-        state: stateText,
-        sourceBranch,
-        targetBranch,
-        branches,
-        author: authorName,
-        reviewers: reviewersClean,
-        url,
-        meta,
-        description: description || '（无描述）',
-      })
+    function findMetaBlock(lines) {
+      const headerIdx = lines.findIndex(line => /^\s*任务信息[：:]\s*$/.test(line))
+      if (headerIdx >= 0) return metaBlockRange(lines, headerIdx + 1)
+      const platformIdx = lines.findIndex(line => /^\s*-\s*平台[：:]/.test(line))
+      return platformIdx >= 0 ? metaBlockRange(lines, platformIdx) : { start: -1, end: -1 }
+    }
+
+    // 1. Update runtime boundary line if present (keeps 任务分支 suffix intact)
+    function updateBoundaryBaseBranch(lines, clean) {
+      const idx = lines.findIndex(line => /^\s*-\s*基线分支[：:].*\s+任务分支[：:]/.test(line))
+      if (idx < 0) return -1
+      lines[idx] = lines[idx].replace(
+        /^(\s*-\s*基线分支[：:])[^\s]+(\s+任务分支[：:].*)$/,
+        `$1${clean || 'origin/master'}$2`,
+      )
+      return idx
+    }
+
+    function syncBaseBranchInPrompt(draft, rawBaseBranch) {
+      const text = typeof draft === 'string' ? draft : ''
+      if (!text) return text
+      const clean = typeof rawBaseBranch === 'string' ? rawBaseBranch.trim() : ''
+      const lines = text.split('\n')
+      const boundaryIdx = updateBoundaryBaseBranch(lines, clean)
+      const { start: blockStart, end: blockEnd } = findMetaBlock(lines)
+      let existingIdx = -1
+      if (blockStart >= 0) {
+        for (let i = blockStart; i < blockEnd; i += 1) {
+          if (/^\s*-\s*基线分支[：:]/.test(lines[i])) {
+            existingIdx = i
+            break
+          }
+        }
+      }
+      if (existingIdx < 0 && boundaryIdx < 0) {
+        existingIdx = lines.findIndex(line => /^\s*-\s*基线分支[：:]/.test(line))
+      }
+      if (existingIdx >= 0) {
+        if (clean) lines[existingIdx] = `- 基线分支：${clean}`
+        else lines.splice(existingIdx, 1)
+        return lines.join('\n')
+      }
+      if (!clean || blockStart < 0) return lines.join('\n')
+      let insertIdx = blockEnd
+      for (let i = blockStart; i < blockEnd; i += 1) {
+        if (/^\s*-\s*链接[：:]/.test(lines[i])) {
+          insertIdx = i
+          break
+        }
+      }
+      lines.splice(insertIdx, 0, `- 基线分支：${clean}`)
+      return lines.join('\n')
     }
 
     function DetailRow({ label, value }) {
@@ -2239,7 +3076,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function IssueDetailPane({ t, rpc, platform, accountId, organizationId, issue }) {
+    function IssueDetailPane({ t, rpc, platform, accountId, organizationId, issue, onOpenReviewHandoff }) {
       const [state, setState] = React.useState({ status: 'loading', detail: null, error: '' })
       const [copiedLink, setCopiedLink] = React.useState('')
       const issueId = issue?.id || ''
@@ -2301,6 +3138,12 @@ window.__ModuleLoader__.load({
               className: `${CN}__openLink`, href: externalLink.href, target: '_blank',
               rel: 'noopener noreferrer',
             }, externalLink.label, h(ExternalIcon)),
+            typeof onOpenReviewHandoff === 'function' && h('button', {
+              type: 'button',
+              className: `${CN}__button`,
+              'data-action': 'review-handoff',
+              onClick: () => onOpenReviewHandoff(issue, detail),
+            }, t('reviewHandoffAction')),
             h('button', {
               type: 'button',
               className: `${CN}__button`,
@@ -2404,7 +3247,274 @@ window.__ModuleLoader__.load({
       return { label: t('cloneStatusFailed'), className: `${CN}__issueBadgeTypeBug` }
     }
 
-    function TaskCloneModal({ t, platform, cloneState, onClose, onRetry, onPromptDraftChange, onConfirmSend, onSkipSend, modelCatalogState, sessionModel, onSessionModelChange }) {
+    function reviewHandoffDerived(reviewState) {
+      const issue = reviewState.issue || {}
+      const detail = reviewState.detail || issue
+      const order = reviewState.order || null
+      const packet = reviewState.packet || order?.review?.packet || null
+      const topology = reviewState.topology === 'dual-bot' ? 'dual-bot' : 'single-agent'
+      const workflowId = order?.workflowId || reviewState.workflowId || ''
+      return {
+        issue,
+        detail,
+        order,
+        packet,
+        fixedPrompt: reviewState.fixedPrompt || '',
+        dualBotRequest: reviewState.dualBotRequest || '',
+        topology,
+        workflowId,
+        currentStatus: reviewState.statusText || order?.status || '',
+        canGenerate: Boolean(workflowId && order && !reviewState.busy),
+      }
+    }
+
+    function reviewHandoffTitle(t, issue) {
+      return issue.serialNumber
+        ? `${t('reviewHandoffTitle')} · ${issue.serialNumber}`
+        : t('reviewHandoffTitle')
+    }
+
+    function generateReviewHandoff({ rpc, reviewState, workflowId, topology, detail, issue, platform, order, canGenerate, onUpdate }) {
+      if (!canGenerate || !rpc) return
+      onUpdate({ busy: true, error: '', verifyResult: null })
+      void callRpc(rpc, 'prepareReviewHandoff', {
+        workflowId,
+        specRef: reviewState.specRef || '',
+        selfReportedVerification: reviewState.selfReportedVerification || '',
+        topology,
+        taskName: detail.title || detail.subject || issue.title || issue.serialNumber || issue.id || '',
+        taskUrl: taskIssueUrl(platform, issue, detail),
+      }).then((res) => {
+        onUpdate({
+          busy: false,
+          error: '',
+          order: res?.order || order,
+          packet: res?.packet || null,
+          fixedPrompt: res?.fixedPrompt || '',
+          dualBotRequest: res?.dualBotRequest || '',
+          statusText: res?.status || res?.order?.status || '待质量评审',
+        })
+      }).catch((err) => {
+        onUpdate({ busy: false, error: err?.message || '生成评审交接包失败。' })
+      })
+    }
+
+    function verifyReviewHandoff({ rpc, reviewState, workflowId, order, currentStatus, onUpdate }) {
+      if (!workflowId || !rpc || reviewState.busy || !String(reviewState.reportText || '').trim()) return
+      onUpdate({ busy: true, error: '' })
+      void callRpc(rpc, 'verifyReviewReport', {
+        workflowId,
+        reportText: String(reviewState.reportText || ''),
+      }).then((res) => {
+        onUpdate({
+          busy: false,
+          error: '',
+          order: res?.order || order,
+          statusText: res?.order?.status || currentStatus,
+          verifyResult: res?.verification || null,
+        })
+      }).catch((err) => {
+        onUpdate({ busy: false, error: err?.message || '校验评审报告失败。' })
+      })
+    }
+
+    function copyReviewHandoffPrompt({ topology, dualBotRequest, fixedPrompt, setCopied }) {
+      const text = topology === 'dual-bot' ? (dualBotRequest || fixedPrompt) : fixedPrompt
+      if (!text) return
+      void copyText(text).then(() => {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1600)
+      }).catch(() => {})
+    }
+
+    function buildReviewHandoffFooter({ t, order, canGenerate, onClose, onGenerate }) {
+      return [
+        h('button', {
+          key: 'close',
+          type: 'button',
+          className: `${CN}__button`,
+          onClick: onClose,
+        }, t('close')),
+        order && h('button', {
+          key: 'generate',
+          type: 'button',
+          className: `${CN}__button ${CN}__buttonPrimary`,
+          'data-action': 'generate-review-handoff',
+          disabled: !canGenerate,
+          onClick: onGenerate,
+        }, t('reviewGenerateBtn')),
+      ].filter(Boolean)
+    }
+
+    function renderReviewHandoffSummary({ t, order, packet, workflowId, currentStatus }) {
+      return h('div', { className: `${CN}__workflowPanel`, 'data-role': 'review-order-summary' },
+        h('div', { className: `${CN}__workflowMetaRow` },
+          h('span', { className: `${CN}__hint` }, `${t('workflowOrderLabel')}：${workflowId}`),
+          h('span', { className: `${CN}__issueBadge ${CN}__issueBadgeActive`, 'data-role': 'review-order-status' }, `${t('workflowStatusLabel')}：${currentStatus || order.status || '—'}`),
+        ),
+        h('p', { className: `${CN}__hint` },
+          `模式：${order.mode || 'direct'} · 分支：${packet?.reviewBranch || order.workspace?.branch || '—'} · 基线：${packet?.baseBranch || order.baseBranch || 'origin/master'}`),
+        order.workspace?.path && h('p', { className: `${CN}__clonePath` }, `工作目录：${packet?.reviewWorktree || order.workspace.path}`),
+      )
+    }
+
+    function renderReviewHandoffForm({ t, reviewState, topology, onUpdate }) {
+      return h('div', { className: `${CN}__reviewSection` },
+        h('div', { className: `${CN}__baseBranchRow` },
+          h('span', { className: `${CN}__modelPickerLabel` }, t('reviewTopologyLabel')),
+          h(NativeSelect, {
+            value: topology,
+            options: [
+              { value: 'single-agent', label: t('reviewTopologySingle') },
+              { value: 'dual-bot', label: t('reviewTopologyDual') },
+            ],
+            disabled: Boolean(reviewState.busy),
+            ariaLabel: t('reviewTopologyLabel'),
+            onChange: next => onUpdate({ topology: next === 'dual-bot' ? 'dual-bot' : 'single-agent' }),
+          }),
+        ),
+        h('div', { className: `${CN}__field` },
+          h('label', null, t('reviewSpecLabel')),
+          h('input', {
+            type: 'text',
+            className: `${CN}__searchInput`,
+            value: reviewState.specRef || '',
+            disabled: Boolean(reviewState.busy),
+            'data-role': 'review-spec-input',
+            placeholder: t('reviewSpecPlaceholder'),
+            onChange: e => onUpdate({ specRef: e.target.value }),
+          }),
+        ),
+        h('div', { className: `${CN}__field` },
+          h('label', null, t('reviewVerificationLabel')),
+          h('textarea', {
+            className: `${CN}__promptTextarea`,
+            rows: 3,
+            value: reviewState.selfReportedVerification || '',
+            disabled: Boolean(reviewState.busy),
+            'data-role': 'review-verification-input',
+            placeholder: t('reviewVerificationPlaceholder'),
+            onChange: e => onUpdate({ selfReportedVerification: e.target.value }),
+          }),
+        ),
+      )
+    }
+
+    function renderReviewHandoffPrompt({ t, fixedPrompt, dualBotRequest, topology, copied, onCopy }) {
+      return h('div', { className: `${CN}__reviewSection`, 'data-role': 'review-prompt-output' },
+        h('div', { className: `${CN}__workflowMetaRow` },
+          h('label', { className: `${CN}__promptEditorLabel` }, t('reviewPromptOutputLabel')),
+          h('button', {
+            type: 'button',
+            className: `${CN}__button ${CN}__buttonSm`,
+            'data-action': 'copy-review-prompt',
+            onClick: onCopy,
+          }, h(CopyIcon), copied ? t('copied') : t('reviewCopyPromptBtn')),
+        ),
+        h('textarea', {
+          className: `${CN}__promptTextarea`,
+          rows: 10,
+          readOnly: true,
+          value: fixedPrompt,
+          'data-role': 'review-fixed-prompt',
+        }),
+        topology === 'dual-bot' && dualBotRequest && h('div', { className: `${CN}__field` },
+          h('label', { className: `${CN}__promptEditorLabel` }, t('reviewDualRequestLabel')),
+          h('textarea', {
+            className: `${CN}__promptTextarea`,
+            rows: 8,
+            readOnly: true,
+            value: dualBotRequest,
+            'data-role': 'review-dual-request',
+          }),
+        ),
+      )
+    }
+
+    function renderReviewHandoffVerify({ t, reviewState, onUpdate, onVerify }) {
+      return h('div', { className: `${CN}__reviewSection`, 'data-role': 'review-verify-section' },
+        h('label', { className: `${CN}__promptEditorLabel` }, t('reviewVerifyTitle')),
+        h('textarea', {
+          className: `${CN}__promptTextarea`,
+          rows: 4,
+          value: reviewState.reportText || '',
+          disabled: Boolean(reviewState.busy),
+          'data-role': 'review-report-input',
+          placeholder: t('reviewVerifyPlaceholder'),
+          onChange: e => onUpdate({ reportText: e.target.value }),
+        }),
+        h('div', { className: `${CN}__formActions` },
+          h('button', {
+            type: 'button',
+            className: `${CN}__button`,
+            'data-action': 'verify-review-report',
+            disabled: Boolean(reviewState.busy) || !String(reviewState.reportText || '').trim(),
+            onClick: onVerify,
+          }, t('reviewVerifyBtn')),
+        ),
+        reviewState.verifyResult && h('p', {
+          className: reviewState.verifyResult.valid ? `${CN}__cloneSummary` : `${CN}__error`,
+          role: reviewState.verifyResult.valid ? 'status' : 'alert',
+          'data-role': 'review-verify-result',
+        }, reviewState.verifyResult.valid
+          ? `评审报告校验通过（结论：${reviewState.verifyResult.conclusion}，分支：${reviewState.verifyResult.reviewedBranch || '—'}，HEAD：${reviewState.verifyResult.reviewedHead || '—'}）`
+          : `评审报告无效（${reviewState.verifyResult.code}）：${reviewState.verifyResult.reason}`),
+      )
+    }
+
+    function ReviewHandoffModal({
+      t,
+      rpc,
+      platform,
+      reviewState,
+      onClose,
+      onUpdate,
+    }) {
+      const [copied, setCopied] = React.useState(false)
+      if (!reviewState?.open) return null
+      const { issue, detail, order, packet, fixedPrompt, dualBotRequest, topology, workflowId, currentStatus, canGenerate } = reviewHandoffDerived(reviewState)
+      const handleGenerate = () => generateReviewHandoff({ rpc, reviewState, workflowId, topology, detail, issue, platform, order, canGenerate, onUpdate })
+      const handleVerify = () => verifyReviewHandoff({ rpc, reviewState, workflowId, order, currentStatus, onUpdate })
+      const handleCopyPrompt = () => copyReviewHandoffPrompt({ topology, dualBotRequest, fixedPrompt, setCopied })
+      const footer = buildReviewHandoffFooter({ t, order, canGenerate, onClose, onGenerate: handleGenerate })
+      const title = reviewHandoffTitle(t, issue)
+
+      return h(DialogModal, {
+        open: true,
+        className: `${CN}__cloneModalConfirm ${CN}__reviewModal`,
+        title,
+        closeLabel: t('close'),
+        onClose,
+        footer,
+      },
+      h('div', { className: `${CN}__cloneModalBody` },
+        h('p', { className: `${CN}__warning`, role: 'note', 'data-role': 'review-isolation-notice' }, t('reviewHandoffIsolationNotice')),
+        reviewState.loading && h('p', { className: `${CN}__status`, role: 'status' }, t('detailLoading')),
+        reviewState.error && h('p', { className: `${CN}__error`, role: 'alert' }, reviewState.error),
+        !reviewState.loading && !order && h('p', { className: `${CN}__error`, role: 'alert', 'data-role': 'review-no-order' }, t('reviewHandoffNoOrder')),
+        order && renderReviewHandoffSummary({ t, order, packet, workflowId, currentStatus }),
+        order && renderReviewHandoffForm({ t, reviewState, topology, onUpdate }),
+        fixedPrompt && renderReviewHandoffPrompt({ t, fixedPrompt, dualBotRequest, topology, copied, onCopy: handleCopyPrompt }),
+        order && renderReviewHandoffVerify({ t, reviewState, onUpdate, onVerify: handleVerify }),
+      ))
+    }
+
+    function TaskCloneModal({
+      t,
+      platform,
+      cloneState,
+      onClose,
+      onRetry,
+      onPromptDraftChange,
+      onBaseBranchChange,
+      onModeChange,
+      onIntegrationChange,
+      onConfirmSend,
+      onSkipSend,
+      modelCatalogState,
+      sessionModel,
+      onSessionModelChange,
+    }) {
       const open = cloneState.status !== 'idle'
       if (!open) return null
 
@@ -2417,25 +3527,37 @@ window.__ModuleLoader__.load({
       const results = Array.isArray(cloneState.results) ? cloneState.results : []
       const hasFailure = results.some(item => item.status === 'failed')
       const externalLink = issueExternalLink(t, platform, issue, issue)
+      const isPreparingPrompt = cloneState.status === 'preparing-prompt'
       const isConfirmPrompt = cloneState.status === 'confirm-prompt'
+      const isSubmitting = Boolean(cloneState.submitting)
       const promptDraft = typeof cloneState.promptDraft === 'string' ? cloneState.promptDraft : ''
+      const requestedBaseBranch = typeof cloneState.baseBranch === 'string' ? cloneState.baseBranch.trim() : ''
 
       const footer = isConfirmPrompt
-        ? buildConfirmPromptFooter({ t, promptDraft, onClose, onSkipSend, onConfirmSend })
-        : [
-            (cloneState.status === 'error' || (cloneState.status === 'done' && hasFailure)) && h('button', {
-              key: 'retry',
-              type: 'button',
-              className: `${CN}__button`,
-              onClick: onRetry,
-            }, t('retry')),
-            h('button', {
-              key: 'close',
-              type: 'button',
-              className: `${CN}__button ${CN}__buttonPrimary`,
-              onClick: onClose,
-            }, t('close')),
-          ].filter(Boolean)
+        ? buildConfirmPromptFooter({ t, promptDraft, onClose, onSkipSend, onConfirmSend, submitting: isSubmitting })
+        : isPreparingPrompt
+          ? [
+              h('button', {
+                key: 'cancel',
+                type: 'button',
+                className: `${CN}__button`,
+                onClick: onClose,
+              }, t('cancel')),
+            ]
+          : [
+              (cloneState.status === 'error' || (cloneState.status === 'done' && hasFailure)) && h('button', {
+                key: 'retry',
+                type: 'button',
+                className: `${CN}__button`,
+                onClick: onRetry,
+              }, t('retry')),
+              h('button', {
+                key: 'close',
+                type: 'button',
+                className: `${CN}__button ${CN}__buttonPrimary`,
+                onClick: onClose,
+              }, t('close')),
+            ].filter(Boolean)
 
       return h(DialogModal, {
         open: true,
@@ -2447,7 +3569,9 @@ window.__ModuleLoader__.load({
       },
       h('div', { className: `${CN}__cloneModalBody` },
         (issue.title || issue.subject) && h('p', { className: `${CN}__cloneIssueTitle` }, issue.title || issue.subject),
-        cloneState.status === 'loading' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneLoading')),
+        !isConfirmPrompt && requestedBaseBranch && h('p', { className: `${CN}__hint`, 'data-role': 'clone-base-branch' }, `${t('cloneBaseBranchInfo')}：${requestedBaseBranch}`),
+        isPreparingPrompt && h('p', { className: `${CN}__status`, role: 'status' }, t('detailLoading')),
+        cloneState.status === 'loading' && h('p', { className: `${CN}__status`, role: 'status' }, requestedBaseBranch ? t('cloneLoadingWithBase') : t('cloneLoading')),
         cloneState.status === 'opening-workspace' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneOpeningWorkspace')),
         cloneState.status === 'starting-agent' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneStartingAgent')),
         isConfirmPrompt && renderConfirmPromptSection({
@@ -2457,6 +3581,20 @@ window.__ModuleLoader__.load({
           catalogState: modelCatalogState,
           sessionModel,
           onSessionModelChange,
+          hintText: t('taskPromptPreviewHint'),
+          showBaseBranch: true,
+          baseBranch: cloneState.baseBranch || '',
+          onBaseBranchChange,
+          showWorkflowMode: true,
+          mode: cloneState.mode || 'direct',
+          onModeChange,
+          integration: cloneState.integration || null,
+          onIntegrationChange,
+          workflowId: cloneState.workflowId || '',
+          workflowStatus: cloneState.workflowStatus || '待派发',
+          submitting: isSubmitting,
+          submittingText: requestedBaseBranch ? t('cloneLoadingWithBase') : t('cloneLoading'),
+          error: cloneState.error || '',
         }),
         cloneState.status === 'empty' && h('div', { className: `${CN}__cloneEmpty`, role: 'alert' },
           h('p', { className: `${CN}__warning` }, t('cloneNoRepos')),
@@ -2553,13 +3691,42 @@ window.__ModuleLoader__.load({
       const [cloneState, setCloneState] = React.useState({
         status: 'idle',
         issue: null,
+        detail: null,
         actionKind: 'start',
+        mode: 'direct',
+        baseBranch: '',
+        integration: defaultIntegrationForm(),
+        workflowId: '',
+        workflowStatus: '待派发',
+        promptSourcePath: '',
         baseDir: '',
         results: [],
+        workspaceId: '',
+        promptDraft: '',
         error: '',
+        submitting: false,
       })
       const [sessionModel, setSessionModel] = React.useState(null)
       const modelCatalogState = useSessionModelCatalog(sessionRemote, cloneState.status === 'confirm-prompt')
+      const [reviewState, setReviewState] = React.useState({
+        open: false,
+        loading: false,
+        busy: false,
+        issue: null,
+        detail: null,
+        order: null,
+        workflowId: '',
+        statusText: '',
+        packet: null,
+        fixedPrompt: '',
+        dualBotRequest: '',
+        topology: 'single-agent',
+        specRef: '',
+        selfReportedVerification: '',
+        reportText: '',
+        verifyResult: null,
+        error: '',
+      })
       const sentinelRef = React.useRef(null)
       const loadMoreControllerRef = React.useRef(null)
       const countControllerRef = React.useRef(null)
@@ -2776,7 +3943,7 @@ window.__ModuleLoader__.load({
       }, [hasMore, loading, loadingMore, loadMoreError, loadMore])
 
       const finalizeTaskWorkspaceAndPrompt = React.useCallback(async ({
-        controller, issue, actionKind, baseDir, results, workspaceId, sendPrompt, promptText, modelSelection = null,
+        controller, issue, actionKind, baseBranch: requestedBaseBranch = '', baseDir, results, workspaceId, sendPrompt, promptText, modelSelection = null,
       }) => {
         const hasConnectAndOpen = Boolean(
           sendPrompt
@@ -2790,6 +3957,7 @@ window.__ModuleLoader__.load({
           status: hasConnectAndOpen ? 'starting-agent' : 'opening-workspace',
           issue,
           actionKind,
+          baseBranch: requestedBaseBranch,
           baseDir,
           results,
           workspaceId,
@@ -2816,6 +3984,7 @@ window.__ModuleLoader__.load({
                 status: 'done',
                 issue,
                 actionKind,
+                baseBranch: requestedBaseBranch,
                 baseDir,
                 results,
                 error: `${t('skillKickoffError')} ${skillMsg}`.trim(),
@@ -2831,13 +4000,18 @@ window.__ModuleLoader__.load({
             }
             if (controller.signal.aborted) return
             if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+            setSessionModel(null)
             setCloneState({
               status: 'idle',
               issue: null,
               actionKind: 'start',
+              baseBranch: '',
               baseDir: '',
               results: [],
+              workspaceId: '',
+              promptDraft: '',
               error: '',
+              submitting: false,
             })
             return
           }
@@ -2875,6 +4049,7 @@ window.__ModuleLoader__.load({
                 status: 'done',
                 issue,
                 actionKind,
+                baseBranch: requestedBaseBranch,
                 baseDir,
                 results,
                 error: t('sessionUnavailable'),
@@ -2885,6 +4060,7 @@ window.__ModuleLoader__.load({
               status: 'starting-agent',
               issue,
               actionKind,
+              baseBranch: requestedBaseBranch,
               baseDir,
               results,
               error: '',
@@ -2904,6 +4080,7 @@ window.__ModuleLoader__.load({
                 status: 'done',
                 issue,
                 actionKind,
+                baseBranch: requestedBaseBranch,
                 baseDir,
                 results,
                 error: `${t('skillKickoffError')} ${skillMsg}`.trim(),
@@ -2913,13 +4090,18 @@ window.__ModuleLoader__.load({
           }
           if (controller.signal.aborted) return
           if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+          setSessionModel(null)
           setCloneState({
             status: 'idle',
             issue: null,
             actionKind: 'start',
+            baseBranch: '',
             baseDir: '',
             results: [],
+            workspaceId: '',
+            promptDraft: '',
             error: '',
+            submitting: false,
           })
         } catch (workspaceError) {
           if (controller.signal.aborted) return
@@ -2929,6 +4111,7 @@ window.__ModuleLoader__.load({
             status: 'done',
             issue,
             actionKind,
+            baseBranch: requestedBaseBranch,
             baseDir,
             results,
             error: `${t('cloneWorkspaceError')} ${detailMsg}`.trim(),
@@ -2939,28 +4122,221 @@ window.__ModuleLoader__.load({
       const startCloneRepos = React.useCallback((issue, actionKind = 'start') => {
         if (!canLoad || !issue?.id) return
         const orgId = issue.organizationId || data?.selectedOrganizationId || selectedOrganizationId
+        const promptConfig = normalizeAutoPromptConfig(autoPrompt)
+        const worktreeBranch = buildTaskWorktreeBranch(issue)
+        const promptKind = actionKind === 'continue' ? 'task-continue' : 'task-start'
+        const canOpenWorkspaceEnv = Boolean(
+          workspaces
+          && typeof workspaces.create === 'function'
+          && uiWorkspace
+          && typeof uiWorkspace.openWorkspace === 'function',
+        )
         cloneControllerRef.current?.abort()
         const controller = new AbortController()
         cloneControllerRef.current = controller
+        setSessionModel(null)
+
+        // Confirm-first mode: fetch detail, check existing order, and render from
+        // live truth-source BEFORE cloning so the user can pick mode/baseBranch or cancel safely.
+        if (promptConfig.enabled && promptConfig.confirmBeforeSend && canLaunchSkillSession && canOpenWorkspaceEnv) {
+          setCloneState({
+            status: 'preparing-prompt',
+            issue,
+            detail: null,
+            actionKind,
+            mode: 'direct',
+            baseBranch: '',
+            integration: defaultIntegrationForm(),
+            workflowId: '',
+            workflowStatus: '待派发',
+            promptSourcePath: '',
+            baseDir: '',
+            results: [],
+            workspaceId: '',
+            promptDraft: '',
+            error: '',
+            submitting: false,
+          })
+          void (async () => {
+            const [detail, existingInfo] = await Promise.all([
+              callRpc(rpc, 'detail', {
+                accountId: account.id,
+                organizationId: orgId,
+                issueId: issue.id,
+              }, controller.signal).catch(() => null),
+              callRpc(rpc, 'getWorkflowOrder', {
+                taskId: issue.id,
+                branch: worktreeBranch,
+              }, controller.signal).catch(() => null),
+            ])
+            if (controller.signal.aborted) return
+            const existingOrder = await reconcileOrderWithTerminalTicket(
+              rpc, existingInfo?.order || null, detail, issue, controller.signal,
+            )
+            if (controller.signal.aborted) return
+            const initialMode = existingOrder?.mode === 'integration' ? 'integration' : 'direct'
+            const initialBaseBranch = existingOrder?.baseBranch && existingOrder.baseBranch !== 'origin/master'
+              ? existingOrder.baseBranch
+              : ''
+            const initialIntegration = seedIntegrationFormFromDescription(
+              integrationFormFromCoordination(
+                existingOrder?.integration,
+                existingInfo?.coordination,
+              ),
+              { detail, issue, items },
+            )
+            const initialIntegrationPayload = initialMode === 'integration'
+              ? buildIntegrationPayloadFromForm(initialIntegration, worktreeBranch)
+              : null
+            try {
+              const rendered = await callRpc(rpc, 'renderPrompt', {
+                accountId: account.id,
+                platform: account.platform,
+                kind: promptKind,
+                mode: initialMode,
+                baseBranch: initialBaseBranch,
+                worktreeBranch,
+                issue,
+                detail,
+                autoPrompt: promptConfig,
+                ...(initialIntegrationPayload ? { integration: initialIntegrationPayload } : {}),
+                ...(existingOrder?.workflowId ? { workflowId: existingOrder.workflowId } : {}),
+                validateGate: false,
+              }, controller.signal)
+              if (controller.signal.aborted) return
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              setCloneState({
+                status: 'confirm-prompt',
+                issue,
+                detail,
+                actionKind,
+                mode: rendered?.mode || initialMode,
+                baseBranch: initialBaseBranch,
+                integration: initialIntegration,
+                workflowId: rendered?.workflowId || existingOrder?.workflowId || '',
+                workflowStatus: rendered?.status || existingOrder?.status || '待派发',
+                promptSourcePath: rendered?.sourcePath || '',
+                baseDir: '',
+                results: [],
+                workspaceId: '',
+                promptDraft: rendered?.rendered || rendered?.prompt || '',
+                error: '',
+                submitting: false,
+              })
+            } catch (renderError) {
+              if (controller.signal.aborted) return
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              const message = renderError?.code === 'host-not-loaded'
+                ? t('hostNotLoaded')
+                : (renderError?.message || t('workflowPromptSourceError'))
+              setCloneState({
+                status: 'error',
+                issue,
+                detail,
+                actionKind,
+                mode: initialMode,
+                baseBranch: initialBaseBranch,
+                integration: initialIntegration,
+                workflowId: existingOrder?.workflowId || '',
+                workflowStatus: existingOrder?.status || '待派发',
+                promptSourcePath: '',
+                baseDir: '',
+                results: [],
+                workspaceId: '',
+                promptDraft: '',
+                error: message,
+                submitting: false,
+              })
+            }
+          })()
+          return
+        }
+
+        // Direct mode (confirmBeforeSend=false or autoPrompt disabled)
         setCloneState({
           status: 'loading',
           issue,
+          detail: null,
           actionKind,
+          mode: 'direct',
+          baseBranch: '',
+          integration: defaultIntegrationForm(),
+          workflowId: '',
+          workflowStatus: '待派发',
+          promptSourcePath: '',
           baseDir: '',
           results: [],
+          workspaceId: '',
+          promptDraft: '',
           error: '',
+          submitting: false,
         })
-        const detailPromise = callRpc(rpc, 'detail', {
-          accountId: account.id,
-          organizationId: orgId,
-          issueId: issue.id,
-        }, controller.signal).catch(() => null)
-        void callRpc(rpc, 'cloneRepos', {
-          accountId: account.id,
-          organizationId: orgId,
-          issueId: issue.id,
-          worktreeBranch: buildTaskWorktreeBranch(issue),
-        }, controller.signal).then(async (result) => {
+        void (async () => {
+          let detail = null
+          let promptText = ''
+          let workflowId = ''
+          let promptSourcePath = ''
+          let currentOrderStatus = '待派发'
+          if (promptConfig.enabled) {
+            detail = await callRpc(rpc, 'detail', {
+              accountId: account.id,
+              organizationId: orgId,
+              issueId: issue.id,
+            }, controller.signal).catch(() => null)
+            if (controller.signal.aborted) return
+            const rendered = await callRpc(rpc, 'renderPrompt', {
+              accountId: account.id,
+              platform: account.platform,
+              kind: promptKind,
+              mode: 'direct',
+              baseBranch: '',
+              worktreeBranch,
+              issue,
+              detail,
+              autoPrompt: promptConfig,
+              validateGate: false,
+            }, controller.signal)
+            if (controller.signal.aborted) return
+            promptText = String(rendered?.rendered || rendered?.prompt || '').trim()
+            workflowId = rendered?.workflowId || ''
+            promptSourcePath = rendered?.sourcePath || ''
+            currentOrderStatus = rendered?.status || '待派发'
+            const preStatus = resolvePreDispatchStatus(currentOrderStatus)
+            await callRpc(rpc, 'saveWorkflowOrder', {
+              order: {
+                workflowId,
+                mode: 'direct',
+                status: preStatus,
+                baseBranch: 'origin/master',
+                target: {
+                  kind: 'issue',
+                  platform: account.platform,
+                  id: issue.id,
+                  serialNumber: issue.serialNumber || '',
+                  title: issue.title || issue.subject || '',
+                  url: taskIssueUrl(account.platform, issue, detail),
+                },
+                workspace: { branch: worktreeBranch },
+                prompt: {
+                  kind: promptKind,
+                  rendered: promptText,
+                  sourcePath: promptSourcePath,
+                  confirmedAt: new Date().toISOString(),
+                },
+              },
+              transitionReason: '自动派发前写入派工单',
+            }, controller.signal)
+            currentOrderStatus = preStatus
+            if (controller.signal.aborted) return
+          }
+
+          const result = await callRpc(rpc, 'cloneRepos', {
+            accountId: account.id,
+            organizationId: orgId,
+            issueId: issue.id,
+            worktreeBranch,
+            ...(workflowId ? { mode: 'direct', workflowId } : {}),
+          }, controller.signal)
           if (controller.signal.aborted) return
           const results = Array.isArray(result?.results) ? result.results : []
           if (result?.empty || results.length === 0) {
@@ -2968,10 +4344,20 @@ window.__ModuleLoader__.load({
             setCloneState({
               status: 'empty',
               issue,
+              detail,
               actionKind,
+              mode: 'direct',
+              baseBranch: '',
+              integration: defaultIntegrationForm(),
+              workflowId,
+              workflowStatus: '待派发',
+              promptSourcePath,
               baseDir: result?.baseDir || '',
               results: [],
+              workspaceId: '',
+              promptDraft: '',
               error: '',
+              submitting: false,
             })
             return
           }
@@ -2980,23 +4366,26 @@ window.__ModuleLoader__.load({
             item => (item.status === 'cloned' || item.status === 'exists') && item.targetDir,
           )
           const hasFailure = results.some(item => item.status === 'failed')
-          const canOpenWorkspace = Boolean(
-            !hasFailure
-            && readyRepos.length > 0
-            && workspaces
-            && typeof workspaces.create === 'function'
-            && uiWorkspace
-            && typeof uiWorkspace.openWorkspace === 'function',
-          )
+          const canOpenWorkspace = Boolean(!hasFailure && readyRepos.length > 0 && canOpenWorkspaceEnv)
 
           if (canOpenWorkspace) {
             setCloneState({
               status: 'opening-workspace',
               issue,
+              detail,
               actionKind,
+              mode: 'direct',
+              baseBranch: '',
+              integration: defaultIntegrationForm(),
+              workflowId,
+              workflowStatus: '待派发',
+              promptSourcePath,
               baseDir: result?.baseDir || '',
               results,
+              workspaceId: '',
+              promptDraft: promptText,
               error: '',
+              submitting: false,
             })
             try {
               let primaryWorkspace = null
@@ -3008,60 +4397,67 @@ window.__ModuleLoader__.load({
                 }
               }
               if (controller.signal.aborted) return
-              const promptConfig = normalizeAutoPromptConfig(autoPrompt)
-              const shouldAutoPrompt = Boolean(primaryWorkspace?.workspaceId && promptConfig.enabled)
-              let promptText = ''
-              if (shouldAutoPrompt) {
-                const detail = await detailPromise
-                if (controller.signal.aborted) return
-                promptText = buildTaskSkillPrompt({
-                  platform: account.platform,
-                  issue,
-                  detail,
-                  actionKind,
-                  autoPrompt: promptConfig,
-                })
-                if (promptConfig.confirmBeforeSend && canLaunchSkillSession) {
-                  if (cloneControllerRef.current === controller) cloneControllerRef.current = null
-                  setCloneState({
-                    status: 'confirm-prompt',
-                    issue,
-                    actionKind,
-                    baseDir: result?.baseDir || '',
-                    results,
-                    workspaceId: primaryWorkspace.workspaceId,
-                    promptDraft: promptText,
-                    error: '',
-                  })
-                  return
-                }
+              const shouldAutoPrompt = Boolean(primaryWorkspace?.workspaceId && promptConfig.enabled && promptText)
+              if (shouldAutoPrompt && workflowId) {
+                await callRpc(rpc, 'saveWorkflowOrder', {
+                  order: {
+                    workflowId,
+                    mode: 'direct',
+                    status: resolveActiveDispatchStatus(currentOrderStatus, '研发中'),
+                    baseBranch: readyRepos[0]?.baseBranch || 'origin/master',
+                    workspace: {
+                      path: readyRepos[0]?.targetDir || '',
+                      branch: readyRepos[0]?.branch || worktreeBranch,
+                    },
+                    prompt: {
+                      kind: promptKind,
+                      rendered: promptText,
+                      sourcePath: promptSourcePath,
+                      confirmedAt: new Date().toISOString(),
+                    },
+                  },
+                  transitionReason: '环境就绪，启动研发会话',
+                }, controller.signal).catch(() => null)
               }
               await finalizeTaskWorkspaceAndPrompt({
                 controller,
                 issue,
                 actionKind,
+                baseBranch: '',
                 baseDir: result?.baseDir || '',
                 results,
                 workspaceId: primaryWorkspace?.workspaceId || '',
-                sendPrompt: shouldAutoPrompt && Boolean(promptText.trim()),
+                sendPrompt: shouldAutoPrompt,
                 promptText,
-                modelSelection: resolveEffectiveModelSelection(
-                  modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
-                  sessionModel,
-                ),
+                modelSelection: null,
               })
               return
             } catch (workspaceError) {
               if (controller.signal.aborted) return
               if (cloneControllerRef.current === controller) cloneControllerRef.current = null
               const detailMsg = workspaceError instanceof Error ? workspaceError.message : String(workspaceError || '')
+              await persistExistingWorkflowBlocked(
+                rpc,
+                workflowId,
+                `工作区或会话异常：${detailMsg}`,
+              ).catch(() => null)
               setCloneState({
                 status: 'done',
                 issue,
+                detail,
                 actionKind,
+                mode: 'direct',
+                baseBranch: '',
+                integration: defaultIntegrationForm(),
+                workflowId,
+                workflowStatus: '已阻塞',
+                promptSourcePath,
                 baseDir: result?.baseDir || '',
                 results,
+                workspaceId: '',
+                promptDraft: '',
                 error: `${t('cloneWorkspaceError')} ${detailMsg}`.trim(),
+                submitting: false,
               })
               return
             }
@@ -3071,72 +4467,171 @@ window.__ModuleLoader__.load({
           setCloneState({
             status: 'done',
             issue,
+            detail,
             actionKind,
+            mode: 'direct',
+            baseBranch: '',
+            integration: defaultIntegrationForm(),
+            workflowId,
+            workflowStatus: hasFailure ? '已阻塞' : '待派发',
+            promptSourcePath,
             baseDir: result?.baseDir || '',
             results,
+            workspaceId: '',
+            promptDraft: '',
             error: '',
+            submitting: false,
           })
-        }).catch((error) => {
+        })().catch(async (error) => {
           if (controller.signal.aborted) return
           if (cloneControllerRef.current === controller) cloneControllerRef.current = null
           const message = error?.code === 'host-not-loaded'
             ? t('hostNotLoaded')
             : (error.message || t('cloneError'))
+          await persistExistingWorkflowBlocked(rpc, workflowId, `环境准备异常：${message}`).catch(() => null)
           setCloneState({
             status: 'error',
             issue,
+            detail: null,
             actionKind,
+            mode: 'direct',
+            baseBranch: '',
+            integration: defaultIntegrationForm(),
+            workflowId: '',
+            workflowStatus: '已阻塞',
+            promptSourcePath: '',
             baseDir: '',
             results: [],
+            workspaceId: '',
+            promptDraft: '',
             error: message,
+            submitting: false,
           })
         })
-      }, [canLoad, canLaunchSkillSession, autoPrompt, finalizeTaskWorkspaceAndPrompt, modelCatalogState, sessionModel, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, uiWorkspace, account.id, account.platform, t])
+      }, [canLoad, canLaunchSkillSession, autoPrompt, finalizeTaskWorkspaceAndPrompt, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, uiWorkspace, account.id, account.platform, t])
+
+      const submitConfirmedTaskPrompt = React.useCallback((sendPrompt) => {
+        if (cloneState.status !== 'confirm-prompt' || cloneState.submitting || !cloneState.issue?.id) return
+        const organizationId = cloneState.issue.organizationId || data?.selectedOrganizationId || selectedOrganizationId
+        const context = createTaskSubmission({
+          cloneState, sendPrompt, organizationId, platform: account.platform,
+          catalogState: modelCatalogState, sessionModel,
+        })
+        if (context.error) {
+          setCloneState(previous => (previous.status === 'confirm-prompt'
+            ? { ...previous, submitting: false, error: context.error }
+            : previous))
+          return
+        }
+        cloneControllerRef.current?.abort()
+        const controller = new AbortController()
+        cloneControllerRef.current = controller
+        if (cloneState.workspaceId) {
+          void finalizeTaskWorkspaceAndPrompt({
+            controller,
+            issue: context.issue,
+            actionKind: context.actionKind,
+            baseBranch: context.baseBranch,
+            baseDir: cloneState.baseDir || '',
+            results: cloneState.results || [],
+            workspaceId: cloneState.workspaceId,
+            sendPrompt: Boolean(context.sendPrompt && context.promptText),
+            promptText: context.promptText,
+            modelSelection: context.modelSelection,
+          })
+          return
+        }
+        let persistedWorkflowId = context.workflowId
+        const runtime = {
+          rpc, workspaces, account, controller, t,
+          setCloneState,
+          finalize: finalizeTaskWorkspaceAndPrompt,
+          clearController: () => {
+            if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+          },
+          onPersisted: id => { persistedWorkflowId = id },
+        }
+        setCloneState(previous => (previous.status === 'confirm-prompt'
+          ? { ...previous, submitting: true, error: '' }
+          : previous))
+        void executeTaskSubmission(context, runtime)
+          .catch(error => handleTaskSubmissionError(runtime, persistedWorkflowId, error))
+      }, [cloneState, finalizeTaskWorkspaceAndPrompt, modelCatalogState, sessionModel, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, account.id, account.platform, t])
 
       const confirmSendTaskPrompt = React.useCallback(() => {
-        if (cloneState.status !== 'confirm-prompt' || !cloneState.workspaceId) return
-        cloneControllerRef.current?.abort()
-        const controller = new AbortController()
-        cloneControllerRef.current = controller
-        void finalizeTaskWorkspaceAndPrompt({
-          controller,
-          issue: cloneState.issue,
-          actionKind: cloneState.actionKind,
-          baseDir: cloneState.baseDir || '',
-          results: cloneState.results || [],
-          workspaceId: cloneState.workspaceId,
-          sendPrompt: Boolean(String(cloneState.promptDraft || '').trim()),
-          promptText: String(cloneState.promptDraft || '').trim(),
-          modelSelection: resolveEffectiveModelSelection(
-            modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
-            sessionModel,
-          ),
-        })
-      }, [cloneState, finalizeTaskWorkspaceAndPrompt, modelCatalogState, sessionModel])
+        submitConfirmedTaskPrompt(true)
+      }, [submitConfirmedTaskPrompt])
 
       const skipSendTaskPrompt = React.useCallback(() => {
-        if (cloneState.status !== 'confirm-prompt' || !cloneState.workspaceId) return
-        cloneControllerRef.current?.abort()
-        const controller = new AbortController()
-        cloneControllerRef.current = controller
-        void finalizeTaskWorkspaceAndPrompt({
-          controller,
-          issue: cloneState.issue,
-          actionKind: cloneState.actionKind,
-          baseDir: cloneState.baseDir || '',
-          results: cloneState.results || [],
-          workspaceId: cloneState.workspaceId,
-          sendPrompt: false,
-          promptText: '',
-          modelSelection: resolveEffectiveModelSelection(
-            modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
-            sessionModel,
-          ),
+        submitConfirmedTaskPrompt(false)
+      }, [submitConfirmedTaskPrompt])
+
+      const updateTaskBaseBranch = React.useCallback((nextBaseBranch) => {
+        setCloneState(previous => (previous.status === 'confirm-prompt' && !previous.submitting
+          ? {
+              ...previous,
+              baseBranch: nextBaseBranch,
+              promptDraft: syncBaseBranchInPrompt(previous.promptDraft, nextBaseBranch),
+              error: '',
+            }
+          : previous))
+      }, [])
+
+      const refreshTaskPrompt = React.useCallback((snapshot, loadServer = false) => {
+        void (async () => {
+          let effective = snapshot
+          if (loadServer && snapshot.mode === 'integration' && snapshot.integration?.featureSlug) {
+            const server = await callRpc(rpc, 'getIntegrationCoordination', {
+              featureSlug: snapshot.integration.featureSlug,
+            })
+            const integration = integrationFormFromCoordination(snapshot.integration, server?.coordination)
+            effective = { ...snapshot, integration, baseBranch: integration.integrationBranch || snapshot.baseBranch }
+            setCloneState(previous => applyIntegrationTruth(previous, effective))
+          }
+          const rendered = await callRpc(
+            rpc,
+            'renderPrompt',
+            buildTaskPromptRequest(effective, account, autoPrompt),
+          )
+          setCloneState(previous => applyTaskPromptResult(previous, effective, rendered))
+        })().catch((err) => {
+          setCloneState(previous => (taskPromptContextMatches(previous, snapshot)
+            ? { ...previous, error: err?.message || t('workflowPromptSourceError') }
+            : previous))
         })
-      }, [cloneState, finalizeTaskWorkspaceAndPrompt, modelCatalogState, sessionModel])
+      }, [rpc, autoPrompt, account.id, account.platform, t])
+
+      const updateTaskMode = React.useCallback((nextMode) => {
+        const nextSnapshot = deriveTaskModeSnapshot(cloneState, nextMode, items)
+        if (nextSnapshot === cloneState || !nextSnapshot.issue || !rpc) return
+        setCloneState(nextSnapshot)
+        refreshTaskPrompt(nextSnapshot, nextSnapshot.mode === 'integration')
+      }, [cloneState, rpc, refreshTaskPrompt])
+
+      const updateTaskIntegration = React.useCallback((nextIntegration) => {
+        const previous = cloneState
+        if (previous.status !== 'confirm-prompt' || previous.submitting) return
+        const clean = defaultIntegrationForm(nextIntegration)
+        const nextBaseBranch = previous.mode === 'integration' && clean.integrationBranch
+          ? clean.integrationBranch
+          : previous.baseBranch
+        const nextSnapshot = {
+          ...previous,
+          integration: clean,
+          baseBranch: nextBaseBranch,
+          promptDraft: nextBaseBranch !== previous.baseBranch
+            ? syncBaseBranchInPrompt(previous.promptDraft, nextBaseBranch)
+            : previous.promptDraft,
+          error: '',
+        }
+        setCloneState(nextSnapshot)
+        const loadServer = clean.featureSlug !== previous.integration?.featureSlug
+          || clean.sliceId !== previous.integration?.sliceId
+        refreshTaskPrompt(nextSnapshot, loadServer)
+      }, [cloneState, refreshTaskPrompt])
 
       const updateTaskPromptDraft = React.useCallback((nextText) => {
-        setCloneState(previous => (previous.status === 'confirm-prompt'
+        setCloneState(previous => (previous.status === 'confirm-prompt' && !previous.submitting
           ? { ...previous, promptDraft: nextText }
           : previous))
       }, [])
@@ -3149,11 +4644,73 @@ window.__ModuleLoader__.load({
         setCloneState({
           status: 'idle',
           issue: null,
+          detail: null,
           actionKind: 'start',
+          mode: 'direct',
+          baseBranch: '',
+          integration: defaultIntegrationForm(),
+          workflowId: '',
+          workflowStatus: '待派发',
+          promptSourcePath: '',
           baseDir: '',
           results: [],
+          workspaceId: '',
+          promptDraft: '',
+          error: '',
+          submitting: false,
+        })
+      }, [])
+
+      const openReviewHandoff = React.useCallback((issue, detail = null) => {
+        if (!issue?.id || !rpc) return
+        setReviewState({
+          open: true,
+          loading: true,
+          busy: false,
+          issue,
+          detail: detail || issue,
+          order: null,
+          workflowId: '',
+          statusText: '',
+          packet: null,
+          fixedPrompt: '',
+          dualBotRequest: '',
+          topology: 'single-agent',
+          specRef: '',
+          selfReportedVerification: '',
+          reportText: '',
+          verifyResult: null,
           error: '',
         })
+        void callRpc(rpc, 'getWorkflowOrder', {
+          taskId: issue.id,
+          branch: buildTaskWorktreeBranch(issue),
+        }).then(async (res) => {
+          const order = await reconcileOrderWithTerminalTicket(rpc, res?.order || null, detail, issue)
+          setReviewState(previous => (previous.open && previous.issue?.id === issue.id
+            ? {
+                ...previous,
+                loading: false,
+                order,
+                workflowId: order?.workflowId || '',
+                statusText: order?.status || '',
+                specRef: order?.specRef || '',
+                packet: order?.review?.packet || null,
+              }
+            : previous))
+        }).catch((err) => {
+          setReviewState(previous => (previous.open && previous.issue?.id === issue.id
+            ? { ...previous, loading: false, error: err?.message || '读取派工单失败。' }
+            : previous))
+        })
+      }, [rpc])
+
+      const updateReviewState = React.useCallback((patch) => {
+        setReviewState(previous => ({ ...previous, ...patch }))
+      }, [])
+
+      const closeReviewHandoff = React.useCallback(() => {
+        setReviewState(previous => ({ ...previous, open: false }))
       }, [])
 
       React.useEffect(() => () => {
@@ -3259,7 +4816,11 @@ window.__ModuleLoader__.load({
                   t,
                   issue,
                   selected: activeIssue?.id === issue.id,
-                  cloning: (cloneState.status === 'loading' || cloneState.status === 'opening-workspace')
+                  cloning: (cloneState.status === 'preparing-prompt'
+                    || cloneState.status === 'loading'
+                    || cloneState.status === 'opening-workspace'
+                    || cloneState.status === 'starting-agent'
+                    || Boolean(cloneState.submitting))
                     && cloneState.issue?.id === issue.id,
                   onSelect: () => setSelectedIssueId(issue.id),
                   onStartOrContinue: startCloneRepos,
@@ -3291,6 +4852,7 @@ window.__ModuleLoader__.load({
               accountId: account.id,
               organizationId: activeIssue?.organizationId || data?.selectedOrganizationId || selectedOrganizationId,
               issue: activeIssue,
+              onOpenReviewHandoff: openReviewHandoff,
             }),
           ),
         ),
@@ -3301,11 +4863,22 @@ window.__ModuleLoader__.load({
           onClose: closeCloneModal,
           onRetry: () => startCloneRepos(cloneState.issue, cloneState.actionKind),
           onPromptDraftChange: updateTaskPromptDraft,
+          onBaseBranchChange: updateTaskBaseBranch,
+          onModeChange: updateTaskMode,
+          onIntegrationChange: updateTaskIntegration,
           onConfirmSend: confirmSendTaskPrompt,
           onSkipSend: skipSendTaskPrompt,
           modelCatalogState,
           sessionModel,
           onSessionModelChange: setSessionModel,
+        }),
+        h(ReviewHandoffModal, {
+          t,
+          rpc,
+          platform: account.platform,
+          reviewState,
+          onClose: closeReviewHandoff,
+          onUpdate: updateReviewState,
         }),
       )
     }
@@ -4056,7 +5629,20 @@ window.__ModuleLoader__.load({
       ))
     }
 
-    function PrStartModal({ t, platform, cloneState, onClose, onRetry, onPromptDraftChange, onConfirmSend, onSkipSend, modelCatalogState, sessionModel, onSessionModelChange }) {
+    function PrStartModal({
+      t,
+      platform,
+      cloneState,
+      onClose,
+      onRetry,
+      onPromptDraftChange,
+      onPrActionModeChange,
+      onConfirmSend,
+      onSkipSend,
+      modelCatalogState,
+      sessionModel,
+      onSessionModelChange,
+    }) {
       const open = cloneState.status !== 'idle'
       if (!open) return null
 
@@ -4066,25 +5652,36 @@ window.__ModuleLoader__.load({
       const results = Array.isArray(cloneState.results) ? cloneState.results : []
       const hasFailure = results.some(item => item.status === 'failed')
       const externalLink = prExternalLink(t, platform, pr, pr)
+      const isPreparingPrompt = cloneState.status === 'preparing-prompt'
       const isConfirmPrompt = cloneState.status === 'confirm-prompt'
+      const isSubmitting = Boolean(cloneState.submitting)
       const promptDraft = typeof cloneState.promptDraft === 'string' ? cloneState.promptDraft : ''
 
       const footer = isConfirmPrompt
-        ? buildConfirmPromptFooter({ t, promptDraft, onClose, onSkipSend, onConfirmSend })
-        : [
-            (cloneState.status === 'error' || (cloneState.status === 'done' && hasFailure)) && h('button', {
-              key: 'retry',
-              type: 'button',
-              className: `${CN}__button`,
-              onClick: onRetry,
-            }, t('retry')),
-            h('button', {
-              key: 'close',
-              type: 'button',
-              className: `${CN}__button ${CN}__buttonPrimary`,
-              onClick: onClose,
-            }, t('close')),
-          ].filter(Boolean)
+        ? buildConfirmPromptFooter({ t, promptDraft, onClose, onSkipSend, onConfirmSend, submitting: isSubmitting })
+        : isPreparingPrompt
+          ? [
+              h('button', {
+                key: 'cancel',
+                type: 'button',
+                className: `${CN}__button`,
+                onClick: onClose,
+              }, t('cancel')),
+            ]
+          : [
+              (cloneState.status === 'error' || (cloneState.status === 'done' && hasFailure)) && h('button', {
+                key: 'retry',
+                type: 'button',
+                className: `${CN}__button`,
+                onClick: onRetry,
+              }, t('retry')),
+              h('button', {
+                key: 'close',
+                type: 'button',
+                className: `${CN}__button ${CN}__buttonPrimary`,
+                onClick: onClose,
+              }, t('close')),
+            ].filter(Boolean)
 
       return h(DialogModal, {
         open: true,
@@ -4096,6 +5693,7 @@ window.__ModuleLoader__.load({
       },
       h('div', { className: `${CN}__cloneModalBody` },
         pr.title && h('p', { className: `${CN}__cloneIssueTitle` }, pr.title),
+        isPreparingPrompt && h('p', { className: `${CN}__status`, role: 'status' }, t('detailLoading')),
         cloneState.status === 'loading' && h('p', { className: `${CN}__status`, role: 'status' }, t('prStartLoading')),
         cloneState.status === 'opening-workspace' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneOpeningWorkspace')),
         cloneState.status === 'starting-agent' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneStartingAgent')),
@@ -4106,6 +5704,14 @@ window.__ModuleLoader__.load({
           catalogState: modelCatalogState,
           sessionModel,
           onSessionModelChange,
+          showPrActionMode: true,
+          prActionMode: cloneState.prActionMode || 'review',
+          onPrActionModeChange,
+          workflowId: cloneState.workflowId || '',
+          workflowStatus: cloneState.workflowStatus || '待派发',
+          submitting: isSubmitting,
+          submittingText: t('prStartLoading'),
+          error: cloneState.error || '',
         }),
         cloneState.status === 'empty' && h('div', { className: `${CN}__cloneEmpty`, role: 'alert' },
           h('p', { className: `${CN}__warning` }, t('repoCloneNotFound')),
@@ -4243,6 +5849,287 @@ window.__ModuleLoader__.load({
           ),
         ),
       )
+    }
+
+    function buildPrConfirmSubmission({ cloneState, data, selectedOrganizationId, account, modelCatalogState, sessionModel }) {
+      const pr = cloneState.pr
+      const detail = cloneState.detail || null
+      const prActionMode = cloneState.prActionMode === 'modify' ? 'modify' : 'review'
+      return {
+        pr,
+        detail,
+        prActionMode,
+        workflowMode: prActionMode === 'modify' ? 'pr-modify' : 'pr-review',
+        finalDraft: String(cloneState.promptDraft || '').trim(),
+        workflowId: cloneState.workflowId || '',
+        workflowStatus: cloneState.workflowStatus,
+        promptSourcePath: cloneState.promptSourcePath || '',
+        modelSelection: resolveEffectiveModelSelection(
+          modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
+          sessionModel,
+        ),
+        accountId: account.id,
+        platform: account.platform,
+        orgId: pr.organizationId || data?.selectedOrganizationId || selectedOrganizationId,
+        repoId: pr.repositoryId || pr.repositoryName || '',
+        prBranch: detail?.sourceBranch || pr.sourceBranch || '',
+        targetBranch: detail?.targetBranch || pr.targetBranch || '',
+      }
+    }
+
+    async function savePrDispatchOrder({ rpc, controller, submission }) {
+      const prPreStatus = resolvePreDispatchStatus(submission.workflowStatus)
+      const savedOrder = await callRpc(rpc, 'saveWorkflowOrder', {
+        order: {
+          ...(submission.workflowId ? { workflowId: submission.workflowId } : {}),
+          mode: submission.workflowMode,
+          status: prPreStatus,
+          baseBranch: submission.targetBranch || 'origin/master',
+          target: {
+            kind: 'pr',
+            platform: submission.platform,
+            id: submission.pr.id,
+            serialNumber: submission.pr.serialNumber || '',
+            title: submission.detail?.title || submission.pr.title || '',
+            url: submission.detail?.webUrl || submission.pr.webUrl || '',
+          },
+          workspace: { branch: submission.prBranch },
+          prompt: {
+            kind: 'pr-handle',
+            rendered: submission.finalDraft,
+            sourcePath: submission.promptSourcePath,
+            confirmedAt: new Date().toISOString(),
+          },
+        },
+        transitionReason: submission.prActionMode === 'modify' ? '人工确认 PR 修改代码派工单' : '人工确认 PR 纯评审派工单',
+      }, controller.signal)
+      return { savedOrder, prPreStatus }
+    }
+
+    async function cloneConfirmedPrRepo({ rpc, controller, submission, workflowId }) {
+      return callRpc(rpc, 'cloneRepo', {
+        accountId: submission.accountId,
+        organizationId: submission.orgId,
+        repositoryId: submission.repoId,
+        branch: submission.prBranch,
+        prActionMode: submission.prActionMode,
+        ...(workflowId ? { workflowId } : {}),
+      }, controller.signal)
+    }
+
+    function resumeConfirmedPrWorkspacePrompt({ finalizePrWorkspaceAndPrompt, controller, cloneState, submission, sendPrompt, promptText }) {
+      void finalizePrWorkspaceAndPrompt({
+        controller,
+        pr: submission.pr,
+        baseDir: cloneState.baseDir || '',
+        results: cloneState.results || [],
+        workspaceId: cloneState.workspaceId,
+        sendPrompt: Boolean(sendPrompt && promptText),
+        promptText,
+        modelSelection: submission.modelSelection,
+      })
+    }
+
+    function showConfirmedPrCloneEmpty({ cloneControllerRef, controller, setCloneState, submission, result, resolvedWorkflowId }) {
+      if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+      setCloneState({
+        status: 'empty',
+        pr: submission.pr,
+        detail: submission.detail,
+        prActionMode: submission.prActionMode,
+        workflowId: resolvedWorkflowId,
+        workflowStatus: '待派发',
+        promptSourcePath: submission.promptSourcePath,
+        baseDir: result?.baseDir || '',
+        results: [],
+        workspaceId: '',
+        promptDraft: '',
+        error: '',
+        submitting: false,
+      })
+    }
+
+    async function showConfirmedPrCloneFailure(params) {
+      const { rpc, controller, t, cloneControllerRef, setCloneState, submission, result, results, failedRepos, resolvedWorkflowId } = params
+      if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+      const failureMessage = failedRepos.map(item => String(item.error || '').trim()).filter(Boolean).join('\n')
+        || t('clonePartialFailure')
+      if (resolvedWorkflowId) {
+        await callRpc(rpc, 'saveWorkflowOrder', {
+          order: { workflowId: resolvedWorkflowId, mode: submission.workflowMode, status: '已阻塞' },
+          transitionReason: `PR 环境准备阻塞：${failureMessage}`,
+        }, controller.signal).catch(() => null)
+      }
+      setCloneState(previous => ({
+        ...previous,
+        status: 'confirm-prompt',
+        submitting: false,
+        workflowId: resolvedWorkflowId,
+        workflowStatus: '已阻塞',
+        baseDir: result?.baseDir || '',
+        results,
+        error: failureMessage,
+      }))
+    }
+
+    async function openConfirmedPrWorkspaces({ workspaces, controller, readyRepos }) {
+      let primaryWorkspace = null
+      for (const repo of readyRepos) {
+        if (controller.signal.aborted) return { aborted: true, primaryWorkspace }
+        const created = await workspaces.create({ path: repo.targetDir })
+        if (!primaryWorkspace && created?.workspaceId) primaryWorkspace = created
+      }
+      return { aborted: controller.signal.aborted, primaryWorkspace }
+    }
+
+    async function saveActivePrDispatchOrder({
+      rpc,
+      controller,
+      submission,
+      resolvedWorkflowId,
+      savedOrder,
+      prPreStatus,
+      readyRepos,
+      sendPrompt,
+      promptText,
+    }) {
+      if (!sendPrompt || !promptText || !resolvedWorkflowId) return
+      await callRpc(rpc, 'saveWorkflowOrder', {
+        order: {
+          workflowId: resolvedWorkflowId,
+          mode: submission.workflowMode,
+          status: resolveActiveDispatchStatus(
+            savedOrder?.status || prPreStatus,
+            submission.prActionMode === 'modify' ? '研发中' : '待质量评审',
+          ),
+          baseBranch: submission.targetBranch || 'origin/master',
+          workspace: {
+            path: readyRepos[0]?.targetDir || '',
+            branch: readyRepos[0]?.branch || submission.prBranch,
+          },
+          prompt: {
+            kind: 'pr-handle',
+            rendered: submission.finalDraft,
+            sourcePath: submission.promptSourcePath,
+            confirmedAt: new Date().toISOString(),
+          },
+        },
+        transitionReason: submission.prActionMode === 'modify' ? 'PR 隔离修改会话已启动' : 'PR 只读评审会话已启动',
+      }, controller.signal).catch(() => null)
+    }
+
+    async function showConfirmedPrWorkspaceFailure(params) {
+      const { rpc, t, controller, cloneControllerRef, setCloneState, submission, result, results, promptText, resolvedWorkflowId, workspaceError } = params
+      if (controller.signal.aborted) return
+      if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+      const detailMsg = workspaceError instanceof Error ? workspaceError.message : String(workspaceError || '')
+      await persistExistingWorkflowBlocked(
+        rpc,
+        resolvedWorkflowId,
+        `PR 工作区或会话异常：${detailMsg}`,
+      ).catch(() => null)
+      setCloneState({
+        status: 'done',
+        pr: submission.pr,
+        detail: submission.detail,
+        prActionMode: submission.prActionMode,
+        workflowId: resolvedWorkflowId,
+        workflowStatus: '已阻塞',
+        promptSourcePath: submission.promptSourcePath,
+        baseDir: result?.baseDir || '',
+        results,
+        workspaceId: '',
+        promptDraft: promptText,
+        error: `${t('cloneWorkspaceError')} ${detailMsg}`.trim(),
+        submitting: false,
+      })
+    }
+
+    async function showConfirmedPrSubmissionFailure(params) {
+      const { rpc, t, controller, cloneControllerRef, setCloneState, persistedWorkflowId, error } = params
+      if (controller.signal.aborted) return
+      if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+      const message = error?.code === 'host-not-loaded'
+        ? t('hostNotLoaded')
+        : (error.message || t('repoCloneError'))
+      await persistExistingWorkflowBlocked(rpc, persistedWorkflowId, `PR 环境准备异常：${message}`).catch(() => null)
+      setCloneState(previous => ({
+        ...previous,
+        status: 'confirm-prompt',
+        submitting: false,
+        workflowStatus: persistedWorkflowId ? '已阻塞' : previous.workflowStatus,
+        error: message,
+      }))
+    }
+
+    async function beginConfirmedPrSubmission({ rpc, controller, submission, progress }) {
+      const { savedOrder, prPreStatus } = await savePrDispatchOrder({ rpc, controller, submission })
+      if (controller.signal.aborted) return null
+      const resolvedWorkflowId = savedOrder?.workflowId || submission.workflowId
+      progress.workflowId = resolvedWorkflowId
+      const result = await cloneConfirmedPrRepo({ rpc, controller, submission, workflowId: resolvedWorkflowId })
+      if (controller.signal.aborted) return null
+      return {
+        savedOrder,
+        prPreStatus,
+        resolvedWorkflowId,
+        result,
+        results: Array.isArray(result?.results) ? result.results : [],
+      }
+    }
+
+    async function runConfirmedPrWorktreeSession(params) {
+      const { rpc, t, workspaces, finalizePrWorkspaceAndPrompt, controller, cloneControllerRef, setCloneState, submission, sendPrompt, promptText, resolvedWorkflowId, savedOrder, prPreStatus, result, results, readyRepos } = params
+      setCloneState({
+        status: 'opening-workspace',
+        pr: submission.pr,
+        detail: submission.detail,
+        prActionMode: submission.prActionMode,
+        workflowId: resolvedWorkflowId,
+        workflowStatus: '待派发',
+        promptSourcePath: submission.promptSourcePath,
+        baseDir: result?.baseDir || '',
+        results,
+        workspaceId: '',
+        promptDraft: promptText,
+        error: '',
+        submitting: false,
+      })
+      try {
+        const opened = await openConfirmedPrWorkspaces({ workspaces, controller, readyRepos })
+        if (opened.aborted) return
+        await saveActivePrDispatchOrder({ rpc, controller, submission, resolvedWorkflowId, savedOrder, prPreStatus, readyRepos, sendPrompt, promptText })
+        await finalizePrWorkspaceAndPrompt({
+          controller,
+          pr: submission.pr,
+          baseDir: result?.baseDir || '',
+          results,
+          workspaceId: opened.primaryWorkspace?.workspaceId || '',
+          sendPrompt: Boolean(sendPrompt && promptText),
+          promptText,
+          modelSelection: submission.modelSelection,
+        })
+      } catch (workspaceError) {
+        await showConfirmedPrWorkspaceFailure({ rpc, t, controller, cloneControllerRef, setCloneState, submission, result, results, promptText, resolvedWorkflowId, workspaceError })
+      }
+    }
+
+    async function runConfirmedPrSubmission(params) {
+      const { rpc, t, workspaces, finalizePrWorkspaceAndPrompt, controller, cloneControllerRef, setCloneState, submission, sendPrompt, promptText, progress } = params
+      const begun = await beginConfirmedPrSubmission({ rpc, controller, submission, progress })
+      if (!begun) return
+      const { savedOrder, prPreStatus, resolvedWorkflowId, result, results } = begun
+      if (result?.empty || results.length === 0) {
+        showConfirmedPrCloneEmpty({ cloneControllerRef, controller, setCloneState, submission, result, resolvedWorkflowId })
+        return
+      }
+      const readyRepos = results.filter(item => (item.status === 'cloned' || item.status === 'exists') && item.targetDir)
+      const failedRepos = results.filter(item => item.status === 'failed')
+      if (failedRepos.length > 0 || readyRepos.length === 0) {
+        await showConfirmedPrCloneFailure({ rpc, controller, t, cloneControllerRef, setCloneState, submission, result, results, failedRepos, resolvedWorkflowId })
+        return
+      }
+      await runConfirmedPrWorktreeSession({ rpc, t, workspaces, finalizePrWorkspaceAndPrompt, controller, cloneControllerRef, setCloneState, submission, sendPrompt, promptText, resolvedWorkflowId, savedOrder, prPreStatus, result, results, readyRepos })
     }
 
     function PullRequestWorkbench({ t, rpc, workspaces, uiWorkspace, sessionRemote, autoPrompt, account, accountTools }) {
@@ -4617,40 +6504,199 @@ window.__ModuleLoader__.load({
         if (!canLoad || !pr?.id) return
         const orgId = pr.organizationId || data?.selectedOrganizationId || selectedOrganizationId
         const repoId = pr.repositoryId || pr.repositoryName || ''
+        const promptConfig = normalizeAutoPromptConfig(autoPrompt)
+        const canOpenWorkspaceEnv = Boolean(
+          workspaces
+          && typeof workspaces.create === 'function'
+          && uiWorkspace
+          && typeof uiWorkspace.openWorkspace === 'function',
+        )
         cloneControllerRef.current?.abort()
         const controller = new AbortController()
         cloneControllerRef.current = controller
+        setSessionModel(null)
         if (!repoId) {
           setCloneState({
             status: 'empty',
             pr,
+            detail: null,
+            prActionMode: 'review',
+            workflowId: '',
+            workflowStatus: '待派发',
+            promptSourcePath: '',
             baseDir: '',
             results: [],
+            workspaceId: '',
+            promptDraft: '',
             error: '',
+            submitting: false,
           })
           return
         }
+
+        // Confirm-first mode: fetch PR detail and render from live truth-source BEFORE
+        // preparing any worktree so the owner can choose review vs modify mode safely.
+        if (promptConfig.enabled && promptConfig.confirmBeforeSend && canLaunchSkillSession && canOpenWorkspaceEnv) {
+          setCloneState({
+            status: 'preparing-prompt',
+            pr,
+            detail: null,
+            prActionMode: 'review',
+            workflowId: '',
+            workflowStatus: '待派发',
+            promptSourcePath: '',
+            baseDir: '',
+            results: [],
+            workspaceId: '',
+            promptDraft: '',
+            error: '',
+            submitting: false,
+          })
+          void (async () => {
+            const detail = await callRpc(rpc, 'prDetail', {
+              accountId: account.id,
+              organizationId: orgId,
+              pullRequestId: pr.id,
+            }, controller.signal).catch(() => null)
+            if (controller.signal.aborted) return
+            try {
+              const rendered = await callRpc(rpc, 'renderPrompt', {
+                accountId: account.id,
+                platform: account.platform,
+                kind: 'pr-handle',
+                mode: 'pr-review',
+                prActionMode: 'review',
+                baseBranch: detail?.targetBranch || pr.targetBranch || '',
+                worktreeBranch: detail?.sourceBranch || pr.sourceBranch || '',
+                pr,
+                detail,
+                autoPrompt: promptConfig,
+                validateGate: false,
+              }, controller.signal)
+              if (controller.signal.aborted) return
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              setCloneState({
+                status: 'confirm-prompt',
+                pr,
+                detail,
+                prActionMode: 'review',
+                workflowId: rendered?.workflowId || '',
+                workflowStatus: rendered?.status || '待派发',
+                promptSourcePath: rendered?.sourcePath || '',
+                baseDir: '',
+                results: [],
+                workspaceId: '',
+                promptDraft: rendered?.rendered || rendered?.prompt || '',
+                error: '',
+                submitting: false,
+              })
+            } catch (renderError) {
+              if (controller.signal.aborted) return
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              const message = renderError?.code === 'host-not-loaded'
+                ? t('hostNotLoaded')
+                : (renderError?.message || t('workflowPromptSourceError'))
+              setCloneState({
+                status: 'error',
+                pr,
+                detail,
+                prActionMode: 'review',
+                workflowId: '',
+                workflowStatus: '已阻塞',
+                promptSourcePath: '',
+                baseDir: '',
+                results: [],
+                workspaceId: '',
+                promptDraft: '',
+                error: message,
+                submitting: false,
+              })
+            }
+          })()
+          return
+        }
+
         setCloneState({
           status: 'loading',
           pr,
+          detail: null,
+          prActionMode: 'review',
+          workflowId: '',
+          workflowStatus: '待派发',
+          promptSourcePath: '',
           baseDir: '',
           results: [],
+          workspaceId: '',
+          promptDraft: '',
           error: '',
+          submitting: false,
         })
-        const detailPromise = callRpc(rpc, 'prDetail', {
-          accountId: account.id,
-          organizationId: orgId,
-          pullRequestId: pr.id,
-        }, controller.signal).catch(() => null)
         void (async () => {
-          const detail = await detailPromise
-          return callRpc(rpc, 'cloneRepo', {
+          const detail = await callRpc(rpc, 'prDetail', {
+            accountId: account.id,
+            organizationId: orgId,
+            pullRequestId: pr.id,
+          }, controller.signal).catch(() => null)
+          if (controller.signal.aborted) return
+          const prBranch = detail?.sourceBranch || pr.sourceBranch || ''
+          const targetBranch = detail?.targetBranch || pr.targetBranch || ''
+          let promptText = ''
+          let workflowId = ''
+          let promptSourcePath = ''
+          if (promptConfig.enabled) {
+            const rendered = await callRpc(rpc, 'renderPrompt', {
+              accountId: account.id,
+              platform: account.platform,
+              kind: 'pr-handle',
+              mode: 'pr-review',
+              prActionMode: 'review',
+              baseBranch: targetBranch,
+              worktreeBranch: prBranch,
+              pr,
+              detail,
+              autoPrompt: promptConfig,
+              validateGate: false,
+            }, controller.signal)
+            if (controller.signal.aborted) return
+            promptText = String(rendered?.rendered || rendered?.prompt || '').trim()
+            workflowId = rendered?.workflowId || ''
+            promptSourcePath = rendered?.sourcePath || ''
+            const prPreStatus = resolvePreDispatchStatus(rendered?.status)
+            await callRpc(rpc, 'saveWorkflowOrder', {
+              order: {
+                workflowId,
+                mode: 'pr-review',
+                status: prPreStatus,
+                baseBranch: targetBranch || 'origin/master',
+                target: {
+                  kind: 'pr',
+                  platform: account.platform,
+                  id: pr.id,
+                  serialNumber: pr.serialNumber || '',
+                  title: detail?.title || pr.title || '',
+                  url: detail?.webUrl || pr.webUrl || '',
+                },
+                workspace: { branch: prBranch },
+                prompt: {
+                  kind: 'pr-handle',
+                  rendered: promptText,
+                  sourcePath: promptSourcePath,
+                  confirmedAt: new Date().toISOString(),
+                },
+              },
+              transitionReason: 'PR 处理派工单落盘',
+            }, controller.signal)
+            if (controller.signal.aborted) return
+          }
+
+          const result = await callRpc(rpc, 'cloneRepo', {
             accountId: account.id,
             organizationId: orgId,
             repositoryId: repoId,
-            branch: detail?.sourceBranch || pr.sourceBranch || '',
+            branch: prBranch,
+            prActionMode: 'review',
+            ...(workflowId ? { workflowId } : {}),
           }, controller.signal)
-        })().then(async (result) => {
           if (controller.signal.aborted) return
           const results = Array.isArray(result?.results) ? result.results : []
           if (result?.empty || results.length === 0) {
@@ -4658,9 +6704,17 @@ window.__ModuleLoader__.load({
             setCloneState({
               status: 'empty',
               pr,
+              detail,
+              prActionMode: 'review',
+              workflowId,
+              workflowStatus: '待派发',
+              promptSourcePath,
               baseDir: result?.baseDir || '',
               results: [],
+              workspaceId: '',
+              promptDraft: '',
               error: '',
+              submitting: false,
             })
             return
           }
@@ -4669,22 +6723,23 @@ window.__ModuleLoader__.load({
             item => (item.status === 'cloned' || item.status === 'exists') && item.targetDir,
           )
           const hasFailure = results.some(item => item.status === 'failed')
-          const canOpenWorkspace = Boolean(
-            !hasFailure
-            && readyRepos.length > 0
-            && workspaces
-            && typeof workspaces.create === 'function'
-            && uiWorkspace
-            && typeof uiWorkspace.openWorkspace === 'function',
-          )
+          const canOpenWorkspace = Boolean(!hasFailure && readyRepos.length > 0 && canOpenWorkspaceEnv)
 
           if (canOpenWorkspace) {
             setCloneState({
               status: 'opening-workspace',
               pr,
+              detail,
+              prActionMode: 'review',
+              workflowId,
+              workflowStatus: '待派发',
+              promptSourcePath,
               baseDir: result?.baseDir || '',
               results,
+              workspaceId: '',
+              promptDraft: promptText,
               error: '',
+              submitting: false,
             })
             try {
               let primaryWorkspace = null
@@ -4696,31 +6751,24 @@ window.__ModuleLoader__.load({
                 }
               }
               if (controller.signal.aborted) return
-              const promptConfig = normalizeAutoPromptConfig(autoPrompt)
-              const shouldAutoPrompt = Boolean(primaryWorkspace?.workspaceId && promptConfig.enabled)
-              let promptText = ''
-              if (shouldAutoPrompt) {
-                const detail = await detailPromise
-                if (controller.signal.aborted) return
-                promptText = buildPrSkillPrompt({
-                  platform: account.platform,
-                  pr,
-                  detail,
-                  autoPrompt: promptConfig,
-                })
-                if (promptConfig.confirmBeforeSend && canLaunchSkillSession) {
-                  if (cloneControllerRef.current === controller) cloneControllerRef.current = null
-                  setCloneState({
-                    status: 'confirm-prompt',
-                    pr,
-                    baseDir: result?.baseDir || '',
-                    results,
-                    workspaceId: primaryWorkspace.workspaceId,
-                    promptDraft: promptText,
-                    error: '',
-                  })
-                  return
-                }
+              const shouldAutoPrompt = Boolean(primaryWorkspace?.workspaceId && promptConfig.enabled && promptText)
+              if (shouldAutoPrompt && workflowId) {
+                await callRpc(rpc, 'saveWorkflowOrder', {
+                  order: {
+                    workflowId,
+                    mode: 'pr-review',
+                    status: '待质量评审',
+                    baseBranch: targetBranch || 'origin/master',
+                    workspace: { path: readyRepos[0]?.targetDir || '', branch: readyRepos[0]?.branch || prBranch },
+                    prompt: {
+                      kind: 'pr-handle',
+                      rendered: promptText,
+                      sourcePath: promptSourcePath,
+                      confirmedAt: new Date().toISOString(),
+                    },
+                  },
+                  transitionReason: 'PR 纯评审会话已启动',
+                }, controller.signal).catch(() => null)
               }
               await finalizePrWorkspaceAndPrompt({
                 controller,
@@ -4728,7 +6776,7 @@ window.__ModuleLoader__.load({
                 baseDir: result?.baseDir || '',
                 results,
                 workspaceId: primaryWorkspace?.workspaceId || '',
-                sendPrompt: shouldAutoPrompt && Boolean(promptText.trim()),
+                sendPrompt: shouldAutoPrompt,
                 promptText,
                 modelSelection: resolveEffectiveModelSelection(
                   modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
@@ -4740,12 +6788,25 @@ window.__ModuleLoader__.load({
               if (controller.signal.aborted) return
               if (cloneControllerRef.current === controller) cloneControllerRef.current = null
               const detailMsg = workspaceError instanceof Error ? workspaceError.message : String(workspaceError || '')
+              await persistExistingWorkflowBlocked(
+                rpc,
+                workflowId,
+                `PR 工作区或会话异常：${detailMsg}`,
+              ).catch(() => null)
               setCloneState({
                 status: 'done',
                 pr,
+                detail,
+                prActionMode: 'review',
+                workflowId,
+                workflowStatus: '已阻塞',
+                promptSourcePath,
                 baseDir: result?.baseDir || '',
                 results,
+                workspaceId: '',
+                promptDraft: '',
                 error: `${t('cloneWorkspaceError')} ${detailMsg}`.trim(),
+                submitting: false,
               })
               return
             }
@@ -4755,68 +6816,139 @@ window.__ModuleLoader__.load({
           setCloneState({
             status: 'done',
             pr,
+            detail,
+            prActionMode: 'review',
+            workflowId,
+            workflowStatus: hasFailure ? '已阻塞' : '待派发',
+            promptSourcePath,
             baseDir: result?.baseDir || '',
             results,
+            workspaceId: '',
+            promptDraft: '',
             error: '',
+            submitting: false,
           })
-        }).catch((error) => {
+        })().catch(async (error) => {
           if (controller.signal.aborted) return
           if (cloneControllerRef.current === controller) cloneControllerRef.current = null
           const message = error?.code === 'host-not-loaded'
             ? t('hostNotLoaded')
             : (error.message || t('repoCloneError'))
+          await persistExistingWorkflowBlocked(rpc, workflowId, `PR 环境准备异常：${message}`).catch(() => null)
           setCloneState({
             status: 'error',
             pr,
+            detail: null,
+            prActionMode: 'review',
+            workflowId: '',
+            workflowStatus: '已阻塞',
+            promptSourcePath: '',
             baseDir: '',
             results: [],
+            workspaceId: '',
+            promptDraft: '',
             error: message,
+            submitting: false,
           })
         })
       }, [canLoad, canLaunchSkillSession, autoPrompt, finalizePrWorkspaceAndPrompt, modelCatalogState, sessionModel, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, uiWorkspace, account.id, account.platform, t])
 
-      const confirmSendPrPrompt = React.useCallback(() => {
-        if (cloneState.status !== 'confirm-prompt' || !cloneState.workspaceId) return
+      const submitConfirmedPrPrompt = React.useCallback((sendPrompt) => {
+        if (cloneState.status !== 'confirm-prompt' || cloneState.submitting || !cloneState.pr?.id) return
+        const submission = buildPrConfirmSubmission({
+          cloneState,
+          data,
+          selectedOrganizationId,
+          account,
+          modelCatalogState,
+          sessionModel,
+        })
+        const promptText = sendPrompt ? submission.finalDraft : ''
         cloneControllerRef.current?.abort()
         const controller = new AbortController()
         cloneControllerRef.current = controller
-        void finalizePrWorkspaceAndPrompt({
+
+        if (cloneState.workspaceId) {
+          resumeConfirmedPrWorkspacePrompt({ finalizePrWorkspaceAndPrompt, controller, cloneState, submission, sendPrompt, promptText })
+          return
+        }
+
+        setCloneState(previous => (previous.status === 'confirm-prompt'
+          ? { ...previous, submitting: true, error: '' }
+          : previous))
+
+        const progress = { workflowId: submission.workflowId }
+        void runConfirmedPrSubmission({
+          rpc,
+          t,
+          workspaces,
+          finalizePrWorkspaceAndPrompt,
           controller,
-          pr: cloneState.pr,
-          baseDir: cloneState.baseDir || '',
-          results: cloneState.results || [],
-          workspaceId: cloneState.workspaceId,
-          sendPrompt: Boolean(String(cloneState.promptDraft || '').trim()),
-          promptText: String(cloneState.promptDraft || '').trim(),
-          modelSelection: resolveEffectiveModelSelection(
-            modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
-            sessionModel,
-          ),
-        })
-      }, [cloneState, finalizePrWorkspaceAndPrompt, modelCatalogState, sessionModel])
+          cloneControllerRef,
+          setCloneState,
+          submission,
+          sendPrompt,
+          promptText,
+          progress,
+        }).catch(error => showConfirmedPrSubmissionFailure({
+          rpc,
+          t,
+          controller,
+          cloneControllerRef,
+          setCloneState,
+          persistedWorkflowId: progress.workflowId,
+          error,
+        }))
+      }, [cloneState, finalizePrWorkspaceAndPrompt, modelCatalogState, sessionModel, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, account.id, account.platform, t])
+
+      const confirmSendPrPrompt = React.useCallback(() => {
+        submitConfirmedPrPrompt(true)
+      }, [submitConfirmedPrPrompt])
 
       const skipSendPrPrompt = React.useCallback(() => {
-        if (cloneState.status !== 'confirm-prompt' || !cloneState.workspaceId) return
-        cloneControllerRef.current?.abort()
-        const controller = new AbortController()
-        cloneControllerRef.current = controller
-        void finalizePrWorkspaceAndPrompt({
-          controller,
-          pr: cloneState.pr,
-          baseDir: cloneState.baseDir || '',
-          results: cloneState.results || [],
-          workspaceId: cloneState.workspaceId,
-          sendPrompt: false,
-          promptText: '',
-          modelSelection: resolveEffectiveModelSelection(
-            modelCatalogState.status === 'ready' ? modelCatalogState.catalog : null,
-            sessionModel,
-          ),
+        submitConfirmedPrPrompt(false)
+      }, [submitConfirmedPrPrompt])
+
+      const updatePrActionMode = React.useCallback((nextMode) => {
+        const normalized = nextMode === 'modify' ? 'modify' : 'review'
+        if (cloneState.status !== 'confirm-prompt' || cloneState.submitting) return
+        const snapshot = { ...cloneState, prActionMode: normalized, error: '' }
+        setCloneState(snapshot)
+        if (!snapshot.pr || !rpc) return
+        const promptConfig = normalizeAutoPromptConfig(autoPrompt)
+        const pr = snapshot.pr
+        const detail = snapshot.detail || null
+        void callRpc(rpc, 'renderPrompt', {
+          accountId: account.id,
+          platform: account.platform,
+          kind: 'pr-handle',
+          mode: normalized === 'modify' ? 'pr-modify' : 'pr-review',
+          prActionMode: normalized,
+          baseBranch: detail?.targetBranch || pr.targetBranch || '',
+          worktreeBranch: detail?.sourceBranch || pr.sourceBranch || '',
+          pr,
+          detail,
+          autoPrompt: promptConfig,
+          ...(snapshot.workflowId ? { workflowId: snapshot.workflowId } : {}),
+          validateGate: false,
+        }).then((rendered) => {
+          setCloneState(previous => (previous.status === 'confirm-prompt' && !previous.submitting && previous.prActionMode === normalized
+            ? {
+                ...previous,
+                promptDraft: rendered?.rendered || rendered?.prompt || previous.promptDraft,
+                workflowId: rendered?.workflowId || previous.workflowId,
+                promptSourcePath: rendered?.sourcePath || previous.promptSourcePath,
+              }
+            : previous))
+        }).catch((err) => {
+          setCloneState(previous => (previous.status === 'confirm-prompt' && !previous.submitting
+            ? { ...previous, error: err?.message || t('workflowPromptSourceError') }
+            : previous))
         })
-      }, [cloneState, finalizePrWorkspaceAndPrompt, modelCatalogState, sessionModel])
+      }, [cloneState, rpc, autoPrompt, account.id, account.platform, t])
 
       const updatePrPromptDraft = React.useCallback((nextText) => {
-        setCloneState(previous => (previous.status === 'confirm-prompt'
+        setCloneState(previous => (previous.status === 'confirm-prompt' && !previous.submitting
           ? { ...previous, promptDraft: nextText }
           : previous))
       }, [])
@@ -4829,9 +6961,17 @@ window.__ModuleLoader__.load({
         setCloneState({
           status: 'idle',
           pr: null,
+          detail: null,
+          prActionMode: 'review',
+          workflowId: '',
+          workflowStatus: '待派发',
+          promptSourcePath: '',
           baseDir: '',
           results: [],
+          workspaceId: '',
+          promptDraft: '',
           error: '',
+          submitting: false,
         })
       }, [])
 
@@ -4968,7 +7108,11 @@ window.__ModuleLoader__.load({
                 t,
                 pr,
                 selected: activePr?.id === pr.id,
-                cloning: (cloneState.status === 'loading' || cloneState.status === 'opening-workspace' || cloneState.status === 'starting-agent')
+                cloning: (cloneState.status === 'preparing-prompt'
+                  || cloneState.status === 'loading'
+                  || cloneState.status === 'opening-workspace'
+                  || cloneState.status === 'starting-agent'
+                  || Boolean(cloneState.submitting))
                   && cloneState.pr?.id === pr.id,
                 onSelect: () => setSelectedPrId(pr.id),
                 onStart: startHandlePr,
@@ -5010,6 +7154,7 @@ window.__ModuleLoader__.load({
         onClose: closeCloneModal,
         onRetry: () => startHandlePr(cloneState.pr),
         onPromptDraftChange: updatePrPromptDraft,
+        onPrActionModeChange: updatePrActionMode,
         onConfirmSend: confirmSendPrPrompt,
         onSkipSend: skipSendPrPrompt,
         modelCatalogState,
@@ -5119,23 +7264,74 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function PromptSettingsModal({ t, open, initialConfig, canWrite, onClose, onSave }) {
+    function PromptSettingsModal({ t, rpc, open, initialConfig, canWrite, onClose, onSave }) {
       const normalized = normalizeAutoPromptConfig(initialConfig)
       const [enabled, setEnabled] = React.useState(normalized.enabled)
       const [confirmBeforeSend, setConfirmBeforeSend] = React.useState(normalized.confirmBeforeSend)
       const [activeTab, setActiveTab] = React.useState('taskStart')
-      const [taskStart, setTaskStart] = React.useState(normalized.taskStart || DEFAULT_TASK_START_TEMPLATE)
-      const [taskContinue, setTaskContinue] = React.useState(normalized.taskContinue || DEFAULT_TASK_CONTINUE_TEMPLATE)
-      const [prHandle, setPrHandle] = React.useState(normalized.prHandle || DEFAULT_PR_HANDLE_TEMPLATE)
+      const [taskStart, setTaskStart] = React.useState(normalized.taskStart)
+      const [taskContinue, setTaskContinue] = React.useState(normalized.taskContinue)
+      const [prHandle, setPrHandle] = React.useState(normalized.prHandle)
       const [saving, setSaving] = React.useState(false)
       const [saveError, setSaveError] = React.useState('')
+      const [sourceState, setSourceState] = React.useState({
+        status: 'loading',
+        templates: null,
+        sourcePath: '',
+        error: '',
+      })
+
+      React.useEffect(() => {
+        if (!open) return undefined
+        if (!rpc) {
+          setSourceState({
+            status: 'error',
+            templates: null,
+            sourcePath: '',
+            error: t('workflowPromptSourceError'),
+          })
+          return undefined
+        }
+        const controller = new AbortController()
+        setSourceState({ status: 'loading', templates: null, sourcePath: '', error: '' })
+        void callRpc(rpc, 'promptTemplates', {}, controller.signal).then((data) => {
+          if (controller.signal.aborted) return
+          const templates = {
+            taskStart: typeof data?.taskStart === 'string' ? data.taskStart : '',
+            taskContinue: typeof data?.taskContinue === 'string' ? data.taskContinue : '',
+            prHandle: typeof data?.prHandle === 'string' ? data.prHandle : '',
+          }
+          setSourceState({
+            status: 'ready',
+            templates,
+            sourcePath: data?.sourcePath || '',
+            error: '',
+          })
+          setTaskStart(prev => (prev ? prev : templates.taskStart))
+          setTaskContinue(prev => (prev ? prev : templates.taskContinue))
+          setPrHandle(prev => (prev ? prev : templates.prHandle))
+        }).catch((error) => {
+          if (controller.signal.aborted) return
+          const message = error?.code === 'host-not-loaded'
+            ? t('hostNotLoaded')
+            : (error?.message || t('workflowPromptSourceError'))
+          setSourceState({
+            status: 'error',
+            templates: null,
+            sourcePath: '',
+            error: message,
+          })
+        })
+        return () => { controller.abort() }
+      }, [open, rpc, t])
 
       if (!open) return null
 
+      const sourceDefaults = sourceState.status === 'ready' ? sourceState.templates : null
       const tabs = [
-        { id: 'taskStart', label: t('promptSettingsTabTaskStart'), defaultValue: DEFAULT_TASK_START_TEMPLATE, vars: TASK_PROMPT_VARS },
-        { id: 'taskContinue', label: t('promptSettingsTabTaskContinue'), defaultValue: DEFAULT_TASK_CONTINUE_TEMPLATE, vars: TASK_PROMPT_VARS },
-        { id: 'prHandle', label: t('promptSettingsTabPrHandle'), defaultValue: DEFAULT_PR_HANDLE_TEMPLATE, vars: PR_PROMPT_VARS },
+        { id: 'taskStart', label: t('promptSettingsTabTaskStart'), defaultValue: sourceDefaults?.taskStart || '', vars: TASK_PROMPT_VARS },
+        { id: 'taskContinue', label: t('promptSettingsTabTaskContinue'), defaultValue: sourceDefaults?.taskContinue || '', vars: TASK_PROMPT_VARS },
+        { id: 'prHandle', label: t('promptSettingsTabPrHandle'), defaultValue: sourceDefaults?.prHandle || '', vars: PR_PROMPT_VARS },
       ]
       const currentTab = tabs.find(item => item.id === activeTab) || tabs[0]
       const currentValue = activeTab === 'taskContinue'
@@ -5153,6 +7349,7 @@ window.__ModuleLoader__.load({
         setCurrentValue(currentValue ? `${currentValue}${currentValue.endsWith('\n') || currentValue.endsWith(' ') ? '' : ' '}${token}` : token)
       }
       const resetCurrent = () => {
+        if (!sourceDefaults) return
         setCurrentValue(currentTab.defaultValue)
       }
       const handleSave = () => {
@@ -5162,9 +7359,9 @@ window.__ModuleLoader__.load({
         const nextConfig = {
           enabled: Boolean(enabled),
           confirmBeforeSend: Boolean(confirmBeforeSend),
-          taskStart: taskStart.trim() === DEFAULT_TASK_START_TEMPLATE.trim() ? '' : taskStart,
-          taskContinue: taskContinue.trim() === DEFAULT_TASK_CONTINUE_TEMPLATE.trim() ? '' : taskContinue,
-          prHandle: prHandle.trim() === DEFAULT_PR_HANDLE_TEMPLATE.trim() ? '' : prHandle,
+          taskStart: sourceDefaults && taskStart.trim() === sourceDefaults.taskStart.trim() ? '' : taskStart,
+          taskContinue: sourceDefaults && taskContinue.trim() === sourceDefaults.taskContinue.trim() ? '' : taskContinue,
+          prHandle: sourceDefaults && prHandle.trim() === sourceDefaults.prHandle.trim() ? '' : prHandle,
         }
         void Promise.resolve(onSave(nextConfig)).then((saved) => {
           if (saved) {
@@ -5185,7 +7382,7 @@ window.__ModuleLoader__.load({
           type: 'button',
           className: `${CN}__button`,
           'data-action': 'reset-prompt-template',
-          disabled: saving || !canWrite,
+          disabled: saving || !canWrite || sourceState.status !== 'ready',
           onClick: resetCurrent,
         }, t('promptSettingsReset')),
         h('button', {
@@ -5215,6 +7412,10 @@ window.__ModuleLoader__.load({
       },
       h('div', { className: `${CN}__promptSettingsBody` },
         !canWrite && h('p', { className: `${CN}__warning`, role: 'note' }, t('promptSettingsReadonly')),
+        sourceState.status === 'loading' && h('p', { className: `${CN}__status`, role: 'status' }, t('workflowPromptLoading')),
+        sourceState.status === 'error' && h('p', { className: `${CN}__error`, role: 'alert', 'data-role': 'prompt-source-error' }, sourceState.error),
+        sourceState.status === 'ready' && sourceState.sourcePath && h('p', { className: `${CN}__hint`, 'data-role': 'prompt-source-path' }, `模板真源：${sourceState.sourcePath}`),
+        h('p', { className: `${CN}__hint`, 'data-role': 'prompt-custom-boundary-note' }, t('workflowPromptCustomNote')),
         saveError && h('p', { className: `${CN}__error`, role: 'alert' }, saveError),
         h('div', { className: `${CN}__promptToggleGroup` },
           h('label', { className: `${CN}__checkboxRow` },
@@ -5634,6 +7835,7 @@ window.__ModuleLoader__.load({
             })),
         isPromptModalOpen && h(PromptSettingsModal, {
           t,
+          rpc,
           open: true,
           initialConfig: autoPrompt,
           canWrite,
@@ -5826,6 +8028,21 @@ window.__ModuleLoader__.load({
 .${CN}__modelPickerLabel{flex:none;font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary)}
 .${CN}__modelPicker .${CN}__selectTrigger,.${CN}__modelPicker .${CN}__selectFallback{min-width:150px;max-width:250px;height:30px}
 .${CN}__modelPicker .${CN}__effortSelect{min-width:110px;max-width:170px}
+.${CN}__baseBranchPicker{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3));border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
+.${CN}__baseBranchRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.${CN}__baseBranchWrap{position:relative;display:inline-flex;align-items:center;flex:1;min-width:220px}
+.${CN}__baseBranchInput{width:100%;min-width:0;max-width:none;height:30px;padding-right:28px;background:var(--dsw-alias-bg-base);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
+.${CN}__baseBranchInput::placeholder{font-family:inherit;font-size:12px}
+.${CN}__baseBranchInput:disabled{opacity:.6;cursor:not-allowed}
+.${CN}__baseBranchClear{position:absolute;right:4px;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
+.${CN}__baseBranchClear:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.${CN}__baseBranchHint{font-size:11px;line-height:16px}
+.${CN}__workflowPanel{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3));border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
+.${CN}__workflowMetaRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.${CN}__integrationGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;padding-top:6px;border-top:0.5px dashed var(--dsw-alias-border-l3)}
+.${CN}__integrationAuthRow{grid-column:1 / -1}
+.${CN}__reviewModal{width:min(860px,100%)}
+.${CN}__reviewSection{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3));border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
 .${CN}__promptToggleGroup{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:10px;border:0.5px solid var(--dsw-alias-border-l2,var(--dsw-alias-border-l3));background:var(--dsw-alias-bg-layer-1)}
 .${CN}__checkboxRow{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);cursor:pointer;user-select:none}
 .${CN}__checkboxRow input{margin:0;cursor:pointer}
@@ -5843,7 +8060,7 @@ window.__ModuleLoader__.load({
 .${CN}__promptVarChip{box-sizing:border-box;height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l3);border-radius:6px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;cursor:pointer}
 .${CN}__promptVarChip:hover:not(:disabled){border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-state-business-primary);background:var(--dsw-alias-interactive-bg-hover)}
 .${CN}__promptVarChip:disabled{opacity:.5;cursor:not-allowed}
-.${CN}__selectTrigger:focus-visible,.${CN}__selectFallback:focus-visible,.${CN}__searchInput:focus-visible,.${CN}__field input:focus-visible,.${CN}__issueItem:focus-visible,.${CN}__taskActionBtn:focus-visible,.${CN}__button:focus-visible,.${CN}__iconButton:focus-visible,.${CN}__openLink:focus-visible,.${CN}__promptTab:focus-visible,.${CN}__promptVarChip:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.${CN}__selectTrigger:focus-visible,.${CN}__selectFallback:focus-visible,.${CN}__searchInput:focus-visible,.${CN}__baseBranchClear:focus-visible,.${CN}__field input:focus-visible,.${CN}__issueItem:focus-visible,.${CN}__taskActionBtn:focus-visible,.${CN}__button:focus-visible,.${CN}__iconButton:focus-visible,.${CN}__openLink:focus-visible,.${CN}__promptTab:focus-visible,.${CN}__promptVarChip:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
 @media(max-width:860px){.${CN}__page{overflow:auto}.${CN}__content{padding:20px 16px 32px;flex:none}.${CN}__split{grid-template-columns:1fr;flex:none}.${CN}__listPane{max-height:420px}.${CN}__detailPane{min-height:320px}.${CN}__accountTools{width:100%}.${CN}__accountSelect{flex:1;max-width:none}}
 @media(pointer:coarse){.${CN}__field input{font-size:16px}}
 `

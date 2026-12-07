@@ -31,7 +31,7 @@ const accountSchema = Schema
 const autoPromptSchema = Schema
   ? Schema.object({
       enabled: Schema.boolean().default(true),
-      confirmBeforeSend: Schema.boolean().default(false),
+      confirmBeforeSend: Schema.boolean().default(true),
       taskStart: Schema.string().default(''),
       taskContinue: Schema.string().default(''),
       prHandle: Schema.string().default(''),

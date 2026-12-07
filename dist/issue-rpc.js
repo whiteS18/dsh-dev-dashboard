@@ -1,6 +1,14 @@
-import { createCloneService } from './clone.js'
+import { createCloneService, normalizeBaseBranch } from './clone.js'
 import { CodeupError, createCodeupApi } from './codeup.js'
 import { GitHubError, createGitHubApi } from './github.js'
+import { createWorkflowStore } from './workflow-store.js'
+import { createWorkflowRpcHandlers, LOCAL_WORKFLOW_ENDPOINTS } from './workflow-rpc.js'
+import {
+  createReuseVerifier,
+  recordPrCloneOutcome,
+  recordTaskCloneOutcome,
+  resolveCloneIntegrationGate,
+} from './workflow-clone-rpc.js'
 
 /** Authenticated browser-to-Host channel; payloads never contain access tokens. */
 export const RPC_CHANNEL = '/dsh-dev-dashboard'
@@ -108,6 +116,23 @@ function ok(value) {
   return { ok: true, value }
 }
 
+function safeErrorDetails(error) {
+  if (error instanceof CodeupError || error instanceof GitHubError) {
+    return Number.isInteger(error.details?.status) ? { status: error.details.status } : {}
+  }
+  if (!error?.details || typeof error.details !== 'object' || Array.isArray(error.details)) return {}
+  const allowed = [
+    'sourcePath', 'missing', 'kind', 'workflowId', 'mismatches', 'frontier', 'waitingOn',
+    'sliceId', 'triageRole', 'featureSlug', 'expectedBaseBranch', 'actualBaseBranch',
+    'expectedRevision', 'actualRevision', 'from', 'to', 'reason',
+  ]
+  const details = {}
+  for (const key of allowed) {
+    if (error.details[key] !== undefined) details[key] = error.details[key]
+  }
+  return details
+}
+
 function failure(error) {
   const isPlatformError = error instanceof CodeupError || error instanceof GitHubError
   const known = isPlatformError || typeof error?.code === 'string'
@@ -117,9 +142,7 @@ function failure(error) {
     : known && typeof error?.message === 'string'
       ? error.message
       : '平台请求失败，请检查网络后重试。'
-  const details = isPlatformError && Number.isInteger(error.details?.status)
-    ? { status: error.details.status }
-    : {}
+  const details = known ? safeErrorDetails(error) : {}
   return {
     ok: false,
     error: {
@@ -253,12 +276,50 @@ async function serveRpc(req, res, connection, dispatch) {
  * lookup so a missing credential service yields a clear RPC error instead of an
  * unhandled POST falling through to the SPA fallback (HTTP 405).
  */
-export function registerIssueRpc(ctx, config, apis = null, cloneService = createCloneService()) {
+function optionalObject(value, name) {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw rpcError('bad-request', `请求参数 ${name} 必须是对象。`)
+  }
+  return value
+}
+
+function inferPlatformFromConfig(config, accountId, explicitPlatform = '') {
+  if (explicitPlatform) return explicitPlatform
+  const accounts = unwrapVolatile(config?.accounts, [])
+  const found = Array.isArray(accounts) ? accounts.find(item => item && item.id === accountId) : null
+  return found?.platform || 'codeup'
+}
+
+export function registerIssueRpc(
+  ctx,
+  config,
+  apis = null,
+  cloneService = createCloneService(),
+  workflowOptions = {},
+) {
   const platformApis = normalizePlatformApis(apis)
+  const baseDir = typeof cloneService?.baseDir === 'function' ? cloneService.baseDir() : undefined
+  const workflowStore = workflowOptions?.workflowStore || createWorkflowStore({
+    baseDir,
+    workflowDir: workflowOptions?.workflowDir || '',
+  })
+  const promptTemplatesPath = workflowOptions?.promptTemplatesPath || ''
+  const handleLocalWorkflowEndpoint = createWorkflowRpcHandlers({
+    workflowStore,
+    cloneService,
+    inferPlatform: (accountId, explicitPlatform) => inferPlatformFromConfig(config, accountId, explicitPlatform),
+    promptTemplatesPath,
+    baseDir,
+  })
+
   const dispatch = async (endpoint, rawPayload, signal) => {
     let token = ''
     try {
       const payload = requireObject(rawPayload)
+      if (LOCAL_WORKFLOW_ENDPOINTS.has(endpoint)) {
+        return await handleLocalWorkflowEndpoint(endpoint, payload, signal)
+      }
       const accountId = requiredString(payload.accountId, 'accountId', 100)
       const { account, api } = resolveAccountAndApi(config, accountId, platformApis)
       signal?.throwIfAborted()
@@ -307,6 +368,35 @@ export function registerIssueRpc(ctx, config, apis = null, cloneService = create
           ? requiredString(payload.organizationId, 'organizationId')
           : optionalString(payload.organizationId, 'organizationId')
         const issueId = requiredString(payload.issueId, 'issueId')
+        const mode = optionalString(payload.mode, 'mode', 30)
+        const workflowId = optionalString(payload.workflowId, 'workflowId', 140)
+        const integrationInput = optionalObject(payload.integration, 'integration')
+        const rawBaseBranch = optionalString(payload.baseBranch, 'baseBranch', 300).trim()
+        const baseBranch = rawBaseBranch ? normalizeBaseBranch(rawBaseBranch) : ''
+        if (rawBaseBranch && !baseBranch) {
+          throw rpcError('bad-request', `基线分支名称无效：${rawBaseBranch}`)
+        }
+        const worktreeBranch = optionalString(payload.worktreeBranch, 'worktreeBranch', 200) || issueId
+
+        const validatedIntegration = mode === 'integration'
+          ? await resolveCloneIntegrationGate({
+              workflowStore, integrationInput, worktreeBranch, baseBranch,
+            })
+          : integrationInput
+
+        const effectiveReuseBase = mode === 'integration'
+          ? validatedIntegration?.integrationBranch
+          : (baseBranch || (mode === 'direct' ? 'origin/master' : ''))
+        const verifyReuse = createReuseVerifier({
+          workflowStore,
+          workflowId,
+          taskId: issueId,
+          serialNumber: optionalString(payload.serialNumber, 'serialNumber', 120),
+          mode,
+          baseBranch: effectiveReuseBase,
+          integration: validatedIntegration,
+        })
+
         const repoData = await api.repositories({
           token,
           organizationId,
@@ -321,14 +411,23 @@ export function registerIssueRpc(ctx, config, apis = null, cloneService = create
             results: [],
           })
         }
-        return ok(await cloneService.cloneRepositories({
+        const cloneResult = await cloneService.cloneRepositories({
           repositories,
           username: repoData?.user?.username || account.username,
           token,
           platform: account.platform,
-          worktreeBranch: optionalString(payload.worktreeBranch, 'worktreeBranch', 200) || issueId,
+          ...(baseBranch ? { baseBranch } : {}),
+          ...(mode ? { mode } : {}),
+          ...(validatedIntegration ? { integration: validatedIntegration } : {}),
+          verifyReuse,
+          worktreeBranch: validatedIntegration?.sliceBranch || worktreeBranch,
           signal,
-        }))
+        })
+
+        await recordTaskCloneOutcome({
+          workflowStore, workflowId, mode, baseBranch, worktreeBranch, cloneResult,
+        })
+        return ok(cloneResult)
       }
       if (endpoint === 'listRepos') {
         if (typeof api.listRepositories !== 'function') {
@@ -366,14 +465,32 @@ export function registerIssueRpc(ctx, config, apis = null, cloneService = create
           })
         }
         const branch = optionalString(payload.branch, 'branch', 300)
-        return ok(await cloneService.cloneRepositories({
+        const prActionMode = optionalString(payload.prActionMode, 'prActionMode', 20)
+        if (prActionMode && prActionMode !== 'review' && prActionMode !== 'modify') {
+          throw rpcError('bad-request', `不支持的 PR 处理模式：${prActionMode}`)
+        }
+        const workflowId = optionalString(payload.workflowId, 'workflowId', 140)
+        const verifyReuse = prActionMode
+          ? createReuseVerifier({
+              workflowStore,
+              workflowId,
+              mode: prActionMode === 'modify' ? 'pr-modify' : 'pr-review',
+            })
+          : null
+
+        const cloneResult = await cloneService.cloneRepositories({
           repositories: [repository],
           username: repoData?.user?.username || account.username,
           token,
           platform: account.platform,
           branch,
+          ...(prActionMode ? { prActionMode } : {}),
+          ...(verifyReuse ? { verifyReuse } : {}),
           signal,
-        }))
+        })
+
+        await recordPrCloneOutcome({ workflowStore, workflowId, branch, cloneResult })
+        return ok(cloneResult)
       }
       if (endpoint === 'listPrs') {
         if (typeof api.listPullRequests !== 'function') {

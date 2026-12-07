@@ -1,9 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { execFile as execFileCb, execFileSync } from 'node:child_process'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFileCb)
 import os from 'node:os'
 import path from 'node:path'
-import { createCloneService, defaultProjectBaseDir } from '../src/clone.js'
+import { createCloneService, defaultProjectBaseDir, normalizeBaseBranch } from '../src/clone.js'
 
 test('defaultProjectBaseDir points to <homedir>/project', () => {
   assert.equal(defaultProjectBaseDir(), path.join(os.homedir(), 'project'))
@@ -238,6 +242,7 @@ test('cloneRepositories checks out the requested branch for fresh clones and exi
       if (sub === 'remote') {
         return { stdout: 'https://github.com/octocat/repo-existing.git\n', stderr: '' }
       }
+      if (sub === 'status') return { stdout: '', stderr: '' }
       if (sub === 'fetch') return { stdout: '', stderr: '' }
       if (sub === 'checkout') {
         checkouts.push(args.slice(3))
@@ -391,6 +396,7 @@ test('cloneRepositories reuses the registered task worktree on repeated start or
       const sub = args[2]
       if (sub === 'rev-parse') return { stdout: 'true\n', stderr: '' }
       if (sub === 'remote') return { stdout: 'https://codeup.aliyun.com/org/repo-one.git\n', stderr: '' }
+      if (sub === 'status') return { stdout: '', stderr: '' }
       if (sub === 'fetch') return { stdout: '', stderr: '' }
       if (sub === 'show-ref') {
         if (args.at(-1) === 'refs/remotes/origin/feature/base') return { stdout: '', stderr: '' }
@@ -453,6 +459,7 @@ test('cloneRepositories reuses an existing task branch without resetting it', as
       const sub = args[2]
       if (sub === 'rev-parse') return { stdout: 'true\n', stderr: '' }
       if (sub === 'remote') return { stdout: 'https://codeup.aliyun.com/org/repo-one.git\n', stderr: '' }
+      if (sub === 'status') return { stdout: '', stderr: '' }
       if (sub === 'fetch') return { stdout: '', stderr: '' }
       if (sub === 'show-ref') {
         if (args.at(-1) === 'refs/heads/feat/TASK-123') return { stdout: '', stderr: '' }
@@ -561,6 +568,7 @@ test('cloneRepositories fails clearly when the task branch is checked out in the
       if (sub === 'fetch') return { stdout: '', stderr: '' }
       if (sub === 'rev-parse') return { stdout: 'true\n', stderr: '' }
       if (sub === 'remote') return { stdout: 'https://codeup.aliyun.com/org/repo-one.git\n', stderr: '' }
+      if (sub === 'status') return { stdout: '', stderr: '' }
       if (sub === 'worktree' && args[3] === 'prune') return { stdout: '', stderr: '' }
       if (sub === 'worktree' && args[3] === 'list') {
         return { stdout: `worktree ${mainDir}\nbranch refs/heads/feat/TASK-123\n\n`, stderr: '' }
@@ -671,5 +679,915 @@ test('cloneRepositories fails instead of using another branch when the associate
     assert.equal(calls.some(args => args[2] === 'worktree' && args[3] === 'add'), false)
   } finally {
     await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('normalizeBaseBranch normalizes origin/ prefixes and rejects invalid git refs', () => {
+  assert.equal(normalizeBaseBranch(''), '')
+  assert.equal(normalizeBaseBranch('   '), '')
+  assert.equal(normalizeBaseBranch('feat/integration-1'), 'feat/integration-1')
+  assert.equal(normalizeBaseBranch('  origin/feat/integration-1  '), 'feat/integration-1')
+  assert.equal(normalizeBaseBranch('refs/remotes/origin/feat/integration-1'), 'feat/integration-1')
+  assert.equal(normalizeBaseBranch('refs/heads/feat/integration-1'), 'feat/integration-1')
+  assert.equal(normalizeBaseBranch('origin/'), '')
+  assert.equal(normalizeBaseBranch('--upload-pack=evil'), '')
+  assert.equal(normalizeBaseBranch('-bad'), '')
+  assert.equal(normalizeBaseBranch('feat/a..b'), '')
+  assert.equal(normalizeBaseBranch('feat/a b'), '')
+  assert.equal(normalizeBaseBranch('feat/@{0}'), '')
+})
+
+test('cloneRepositories supports explicit baseBranch from remote origin/ or local branch', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-explicit-base-'))
+  const baseDir = path.join(tempRoot, 'project')
+  const mainDir = path.join(baseDir, 'repo-one')
+  const remoteWorktreeDir = path.join(baseDir, 'worktrees', 'repo-one', 'feat-TASK-101')
+  const localWorktreeDir = path.join(baseDir, 'worktrees', 'repo-one', 'feat-TASK-102')
+  const worktreeAdds = []
+  const existingRefs = new Set([
+    'refs/remotes/origin/feat/integration-remote',
+    'refs/heads/feat/integration-local',
+    'refs/remotes/origin/master',
+  ])
+
+  const execFile = async (_cmd, args) => {
+    if (args.includes('clone')) return { stdout: '', stderr: '' }
+    if (args[0] === '-C') {
+      const sub = args[2]
+      if (sub === 'fetch') return { stdout: '', stderr: '' }
+      if (sub === 'show-ref') {
+        if (existingRefs.has(args.at(-1))) return { stdout: '', stderr: '' }
+        throw new Error('missing ref')
+      }
+      if (sub === 'worktree' && args[3] === 'prune') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'list') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'add') {
+        worktreeAdds.push(args)
+        return { stdout: '', stderr: '' }
+      }
+    }
+    throw new Error('Unexpected git call: ' + args.join(' '))
+  }
+
+  try {
+    const service = createCloneService({ execFile, baseDir })
+
+    // Remote ref with explicit origin/ prefix overrides repo.branch
+    const remoteRes = await service.cloneRepositories({
+      platform: 'codeup',
+      baseBranch: 'origin/feat/integration-remote',
+      worktreeBranch: 'feat/TASK-101',
+      repositories: [{
+        name: 'repo-one',
+        path: 'repo-one',
+        httpUrl: 'https://codeup.aliyun.com/org/repo-one.git',
+        branch: 'stale-associated-branch',
+        defaultBranch: 'master',
+      }],
+    })
+    assert.equal(remoteRes.results[0].status, 'cloned')
+    assert.equal(remoteRes.results[0].baseBranch, 'feat/integration-remote')
+    assert.equal(remoteRes.results[0].baseRef, 'origin/feat/integration-remote')
+    assert.equal(remoteRes.results[0].targetDir, remoteWorktreeDir)
+
+    // Local-only integration branch
+    const localRes = await service.cloneRepositories({
+      platform: 'codeup',
+      baseBranch: 'feat/integration-local',
+      worktreeBranch: 'feat/TASK-102',
+      repositories: [{
+        name: 'repo-one',
+        path: 'repo-one',
+        httpUrl: 'https://codeup.aliyun.com/org/repo-one.git',
+        defaultBranch: 'master',
+      }],
+    })
+    assert.equal(localRes.results[0].status, 'cloned')
+    assert.equal(localRes.results[0].baseBranch, 'feat/integration-local')
+    assert.equal(localRes.results[0].baseRef, 'feat/integration-local')
+    assert.equal(localRes.results[0].targetDir, localWorktreeDir)
+
+    assert.deepEqual(worktreeAdds, [
+      ['-C', mainDir, 'worktree', 'add', '-b', 'feat/TASK-101', '--', remoteWorktreeDir, 'origin/feat/integration-remote'],
+      ['-C', mainDir, 'worktree', 'add', '-b', 'feat/TASK-102', '--', localWorktreeDir, 'feat/integration-local'],
+    ])
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('cloneRepositories fails without falling back to master when explicit baseBranch is missing or invalid', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-missing-explicit-base-'))
+  const baseDir = path.join(tempRoot, 'project')
+  const calls = []
+
+  const execFile = async (_cmd, args) => {
+    calls.push(args)
+    if (args.includes('clone')) return { stdout: '', stderr: '' }
+    if (args[0] === '-C') {
+      const sub = args[2]
+      if (sub === 'fetch') return { stdout: '', stderr: '' }
+      if (sub === 'show-ref') {
+        if (args.at(-1) === 'refs/remotes/origin/master') return { stdout: '', stderr: '' }
+        throw new Error('missing ref')
+      }
+      if (sub === 'worktree' && args[3] === 'prune') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'list') return { stdout: '', stderr: '' }
+    }
+    throw new Error('Unexpected git call: ' + args.join(' '))
+  }
+
+  try {
+    const service = createCloneService({ execFile, baseDir })
+
+    const missingRes = await service.cloneRepositories({
+      platform: 'codeup',
+      baseBranch: 'origin/feat/does-not-exist',
+      worktreeBranch: 'feat/TASK-405',
+      repositories: [{
+        name: 'repo-one',
+        path: 'repo-one',
+        httpUrl: 'https://codeup.aliyun.com/org/repo-one.git',
+        defaultBranch: 'master',
+      }],
+    })
+    assert.equal(missingRes.results[0].status, 'failed')
+    assert.equal(missingRes.results[0].branchCheckedOut, false)
+    assert.ok(missingRes.results[0].error.includes('feat/does-not-exist'))
+    assert.equal(calls.some(args => args[2] === 'worktree' && args[3] === 'add'), false)
+
+    const callCountBeforeInvalid = calls.length
+    const invalidRes = await service.cloneRepositories({
+      platform: 'codeup',
+      baseBranch: '--upload-pack=evil',
+      worktreeBranch: 'feat/TASK-406',
+      repositories: [{
+        name: 'repo-one',
+        path: 'repo-one',
+        httpUrl: 'https://codeup.aliyun.com/org/repo-one.git',
+        defaultBranch: 'master',
+      }],
+    })
+    assert.equal(invalidRes.results[0].status, 'failed')
+    assert.match(invalidRes.results[0].error, /基线分支名称无效/)
+    assert.equal(calls.length, callCountBeforeInvalid)
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('cloneRepositories prioritizes reusing existing worktree, local task branch, or remote task branch even when explicit baseBranch is passed', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-reuse-with-base-'))
+  const baseDir = path.join(tempRoot, 'project')
+  const mainDir = path.join(baseDir, 'repo-one')
+  const reusedWorktreeDir = path.join(baseDir, 'worktrees', 'repo-one', 'feat-TASK-700')
+  const localBranchWorktreeDir = path.join(baseDir, 'worktrees', 'repo-one', 'feat-TASK-701')
+  const remoteBranchWorktreeDir = path.join(baseDir, 'worktrees', 'repo-one', 'feat-TASK-702')
+  await mkdir(mainDir, { recursive: true })
+  await mkdir(reusedWorktreeDir, { recursive: true })
+
+  const worktreeAdds = []
+  const execFile = async (_cmd, args) => {
+    if (args[0] === '-C') {
+      const sub = args[2]
+      if (sub === 'rev-parse') return { stdout: 'true\n', stderr: '' }
+      if (sub === 'remote') return { stdout: 'https://codeup.aliyun.com/org/repo-one.git\n', stderr: '' }
+      if (sub === 'status') return { stdout: '', stderr: '' }
+      if (sub === 'fetch') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'prune') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'list') {
+        return {
+          stdout: [
+            `worktree ${mainDir}`,
+            'HEAD aaa111',
+            'branch refs/heads/master',
+            '',
+            `worktree ${reusedWorktreeDir}`,
+            'HEAD bbb222',
+            'branch refs/heads/feat/TASK-700',
+            '',
+          ].join('\n'),
+          stderr: '',
+        }
+      }
+      if (sub === 'show-ref') {
+        const ref = args.at(-1)
+        if (ref === 'refs/heads/feat/TASK-701' || ref === 'refs/remotes/origin/feat/TASK-702') {
+          return { stdout: '', stderr: '' }
+        }
+        throw new Error('missing ref')
+      }
+      if (sub === 'worktree' && args[3] === 'add') {
+        worktreeAdds.push(args)
+        return { stdout: '', stderr: '' }
+      }
+    }
+    throw new Error('Unexpected git call: ' + args.join(' '))
+  }
+
+  try {
+    const service = createCloneService({ execFile, baseDir })
+
+    // 1. Existing registered worktree is reused directly, even if caller passes a non-existent baseBranch
+    const reusedWt = await service.cloneRepositories({
+      platform: 'codeup',
+      baseBranch: 'feat/does-not-exist',
+      worktreeBranch: 'feat/TASK-700',
+      repositories: [{
+        name: 'repo-one',
+        path: 'repo-one',
+        httpUrl: 'https://codeup.aliyun.com/org/repo-one.git',
+        defaultBranch: 'master',
+      }],
+    })
+    assert.equal(reusedWt.results[0].status, 'exists')
+    assert.equal(reusedWt.results[0].targetDir, reusedWorktreeDir)
+    assert.equal(reusedWt.results[0].worktreeReused, true)
+    assert.equal(reusedWt.results[0].worktreeCreated, false)
+    assert.equal(reusedWt.results[0].baseBranch, '')
+    assert.equal(worktreeAdds.length, 0)
+
+    // 2. Existing local task branch is checked out into worktree without recreating or failing on baseBranch
+    const reusedLocal = await service.cloneRepositories({
+      platform: 'codeup',
+      baseBranch: 'feat/does-not-exist',
+      worktreeBranch: 'feat/TASK-701',
+      repositories: [{
+        name: 'repo-one',
+        path: 'repo-one',
+        httpUrl: 'https://codeup.aliyun.com/org/repo-one.git',
+        defaultBranch: 'master',
+      }],
+    })
+    assert.equal(reusedLocal.results[0].status, 'exists')
+    assert.equal(reusedLocal.results[0].targetDir, localBranchWorktreeDir)
+    assert.equal(reusedLocal.results[0].worktreeCreated, true)
+    assert.equal(reusedLocal.results[0].baseBranch, '')
+
+    // 3. Existing remote task branch is resumed without failing on baseBranch
+    const reusedRemote = await service.cloneRepositories({
+      platform: 'codeup',
+      baseBranch: 'feat/does-not-exist',
+      worktreeBranch: 'feat/TASK-702',
+      repositories: [{
+        name: 'repo-one',
+        path: 'repo-one',
+        httpUrl: 'https://codeup.aliyun.com/org/repo-one.git',
+        defaultBranch: 'master',
+      }],
+    })
+    assert.equal(reusedRemote.results[0].status, 'exists')
+    assert.equal(reusedRemote.results[0].targetDir, remoteBranchWorktreeDir)
+    assert.equal(reusedRemote.results[0].worktreeCreated, true)
+    assert.equal(reusedRemote.results[0].baseBranch, '')
+
+    assert.deepEqual(worktreeAdds, [
+      ['-C', mainDir, 'worktree', 'add', '--', localBranchWorktreeDir, 'feat/TASK-701'],
+      ['-C', mainDir, 'worktree', 'add', '-b', 'feat/TASK-702', '--', remoteBranchWorktreeDir, 'origin/feat/TASK-702'],
+    ])
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('cloneRepositories stops and reports on git fetch failure without creating from stale refs and redacts secrets', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-fetch-fail-'))
+  const baseDir = path.join(tempRoot, 'project')
+  const mainDir = path.join(baseDir, 'repo-one')
+  await mkdir(mainDir, { recursive: true })
+  const calls = []
+
+  const execFile = async (_cmd, args) => {
+    calls.push(args)
+    if (args.includes('fetch')) {
+      const err = new Error('fatal: unable to access origin with pt-secret-fetch')
+      err.stderr = 'fatal: network timeout pt-secret-fetch'
+      throw err
+    }
+    if (args[0] === '-C') {
+      const sub = args[2]
+      if (sub === 'rev-parse') return { stdout: 'true\n', stderr: '' }
+      if (sub === 'remote') return { stdout: 'https://codeup.aliyun.com/org/repo-one.git\n', stderr: '' }
+      if (sub === 'status') return { stdout: '', stderr: '' }
+    }
+    throw new Error('Unexpected git call: ' + args.join(' '))
+  }
+
+  try {
+    const service = createCloneService({ execFile, baseDir })
+    const res = await service.cloneRepositories({
+      platform: 'codeup',
+      token: 'pt-secret-fetch',
+      mode: 'direct',
+      worktreeBranch: 'feat/TASK-FETCH-FAIL',
+      repositories: [{
+        name: 'repo-one',
+        path: 'repo-one',
+        httpUrl: 'https://codeup.aliyun.com/org/repo-one.git',
+        defaultBranch: 'master',
+      }],
+    })
+    assert.equal(res.results[0].status, 'failed')
+    assert.match(res.results[0].error, /git fetch origin 失败/)
+    assert.equal(res.results[0].error.includes('pt-secret-fetch'), false)
+    assert.equal(res.results[0].error.includes('[redacted]'), true)
+    assert.equal(calls.some(a => a[2] === 'worktree' && a[3] === 'add'), false)
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('cloneRepositories stops and reports when main repo or reused worktree has uncommitted changes', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-dirty-'))
+  const baseDir = path.join(tempRoot, 'project')
+  const mainDir = path.join(baseDir, 'repo-one')
+  const wtDir = path.join(baseDir, 'worktrees', 'repo-one', 'feat-TASK-DIRTY')
+  await mkdir(mainDir, { recursive: true })
+  await mkdir(wtDir, { recursive: true })
+
+  let dirtyTarget = mainDir
+  const execFile = async (_cmd, args) => {
+    if (args[0] === '-C') {
+      const sub = args[2]
+      if (sub === 'rev-parse') return { stdout: 'true\n', stderr: '' }
+      if (sub === 'remote') return { stdout: 'https://codeup.aliyun.com/org/repo-one.git\n', stderr: '' }
+      if (sub === 'status') {
+        return { stdout: args[1] === dirtyTarget ? ' M src/app.js\n' : '', stderr: '' }
+      }
+      if (sub === 'fetch') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'prune') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'list') {
+        return {
+          stdout: `worktree ${mainDir}\nHEAD aaa\nbranch refs/heads/master\n\nworktree ${wtDir}\nHEAD bbb\nbranch refs/heads/feat/TASK-DIRTY\n\n`,
+          stderr: '',
+        }
+      }
+    }
+    throw new Error('Unexpected git call: ' + args.join(' '))
+  }
+
+  try {
+    const service = createCloneService({ execFile, baseDir })
+    const mainDirty = await service.cloneRepositories({
+      platform: 'codeup',
+      mode: 'direct',
+      worktreeBranch: 'feat/TASK-DIRTY',
+      repositories: [{ name: 'repo-one', path: 'repo-one', httpUrl: 'https://codeup.aliyun.com/org/repo-one.git' }],
+    })
+    assert.equal(mainDirty.results[0].status, 'failed')
+    assert.match(mainDirty.results[0].error, /主仓库目录.*存在未提交的本地改动/)
+
+    dirtyTarget = wtDir
+    const wtDirty = await service.cloneRepositories({
+      platform: 'codeup',
+      mode: 'direct',
+      worktreeBranch: 'feat/TASK-DIRTY',
+      repositories: [{ name: 'repo-one', path: 'repo-one', httpUrl: 'https://codeup.aliyun.com/org/repo-one.git' }],
+    })
+    assert.equal(wtDirty.results[0].status, 'failed')
+    assert.match(wtDirty.results[0].error, /已有任务 worktree.*存在未提交的本地改动/)
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('cloneRepositories invokes verifyReuse and blocks blind reuse on order mismatch', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-reuse-mismatch-'))
+  const baseDir = path.join(tempRoot, 'project')
+  const mainDir = path.join(baseDir, 'repo-one')
+  const wtDir = path.join(baseDir, 'worktrees', 'repo-one', 'feat-TASK-900')
+  await mkdir(mainDir, { recursive: true })
+  await mkdir(wtDir, { recursive: true })
+
+  const execFile = async (_cmd, args) => {
+    if (args[0] === '-C') {
+      const sub = args[2]
+      if (sub === 'rev-parse') return { stdout: 'true\n', stderr: '' }
+      if (sub === 'remote') return { stdout: 'https://codeup.aliyun.com/org/repo-one.git\n', stderr: '' }
+      if (sub === 'status') return { stdout: '', stderr: '' }
+      if (sub === 'fetch') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'prune') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'list') {
+        return {
+          stdout: `worktree ${mainDir}\nHEAD aaa\nbranch refs/heads/master\n\nworktree ${wtDir}\nHEAD bbb\nbranch refs/heads/feat/TASK-900\n\n`,
+          stderr: '',
+        }
+      }
+    }
+    throw new Error('Unexpected git call: ' + args.join(' '))
+  }
+
+  try {
+    const service = createCloneService({ execFile, baseDir })
+    const res = await service.cloneRepositories({
+      platform: 'codeup',
+      mode: 'direct',
+      worktreeBranch: 'feat/TASK-900',
+      verifyReuse: ({ worktreeDir, branch }) => ({
+        ok: false,
+        reason: `派工单与已有 worktree(${worktreeDir}, ${branch})基线不一致`,
+      }),
+      repositories: [{ name: 'repo-one', path: 'repo-one', httpUrl: 'https://codeup.aliyun.com/org/repo-one.git' }],
+    })
+    assert.equal(res.results[0].status, 'failed')
+    assert.match(res.results[0].error, /派工单与已有 worktree.*基线不一致/)
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('cloneRepositories in direct mode defaults new worktree to latest origin/master', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-direct-master-'))
+  const baseDir = path.join(tempRoot, 'project')
+  const mainDir = path.join(baseDir, 'repo-one')
+  const wtDir = path.join(baseDir, 'worktrees', 'repo-one', 'feat-TASK-DIRECT')
+  const worktreeAdds = []
+
+  const execFile = async (_cmd, args) => {
+    if (args.includes('clone')) return { stdout: '', stderr: '' }
+    if (args[0] === '-C') {
+      const sub = args[2]
+      if (sub === 'fetch') return { stdout: '', stderr: '' }
+      if (sub === 'show-ref') {
+        if (args.at(-1) === 'refs/remotes/origin/master') return { stdout: '', stderr: '' }
+        throw new Error('missing ref')
+      }
+      if (sub === 'worktree' && args[3] === 'prune') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'list') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'add') {
+        worktreeAdds.push(args)
+        return { stdout: '', stderr: '' }
+      }
+    }
+    throw new Error('Unexpected git call: ' + args.join(' '))
+  }
+
+  try {
+    const service = createCloneService({ execFile, baseDir })
+    const res = await service.cloneRepositories({
+      platform: 'codeup',
+      mode: 'direct',
+      worktreeBranch: 'feat/TASK-DIRECT',
+      repositories: [{
+        name: 'repo-one',
+        path: 'repo-one',
+        httpUrl: 'https://codeup.aliyun.com/org/repo-one.git',
+      }],
+    })
+    assert.equal(res.results[0].status, 'cloned')
+    assert.equal(res.results[0].mode, 'direct')
+    assert.equal(res.results[0].baseBranch, 'master')
+    assert.equal(res.results[0].baseRef, 'origin/master')
+    assert.deepEqual(worktreeAdds, [
+      ['-C', mainDir, 'worktree', 'add', '-b', 'feat/TASK-DIRECT', '--', wtDir, 'origin/master'],
+    ])
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('cloneRepositories in integration mode prepares both integration and slice worktrees without executing merge and blocks release branch slice', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-integration-'))
+  const baseDir = path.join(tempRoot, 'project')
+  const mainDir = path.join(baseDir, 'repo-one')
+  const intDir = path.join(baseDir, 'worktrees', 'repo-one', 'feat-order-v3-integration')
+  const sliceDir = path.join(baseDir, 'worktrees', 'repo-one', 'feat-order-v3-s1')
+  const calls = []
+  const createdRefs = new Set(['refs/remotes/origin/master'])
+
+  const execFile = async (_cmd, args) => {
+    calls.push(args)
+    if (args.includes('merge')) throw new Error('dashboard must never execute git merge')
+    if (args.includes('clone')) return { stdout: '', stderr: '' }
+    if (args[0] === '-C') {
+      const sub = args[2]
+      if (sub === 'fetch') return { stdout: '', stderr: '' }
+      if (sub === 'show-ref') {
+        if (createdRefs.has(args.at(-1))) return { stdout: '', stderr: '' }
+        throw new Error('missing ref')
+      }
+      if (sub === 'worktree' && args[3] === 'prune') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'list') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'add') {
+        if (args[4] === '-b') createdRefs.add(`refs/heads/${args[5]}`)
+        return { stdout: '', stderr: '' }
+      }
+    }
+    throw new Error('Unexpected git call: ' + args.join(' '))
+  }
+
+  try {
+    const service = createCloneService({ execFile, baseDir })
+    const res = await service.cloneRepositories({
+      platform: 'codeup',
+      mode: 'integration',
+      worktreeBranch: 'feat/order-v3-s1',
+      integration: {
+        featureSlug: 'order-v3',
+        integrationBranch: 'feat/order-v3-integration',
+        sliceBranch: 'feat/order-v3-s1',
+        integrationBaseBranch: 'master',
+      },
+      repositories: [{
+        name: 'repo-one',
+        path: 'repo-one',
+        httpUrl: 'https://codeup.aliyun.com/org/repo-one.git',
+        defaultBranch: 'master',
+      }],
+    })
+
+    assert.equal(res.results[0].status, 'cloned')
+    assert.equal(res.results[0].mode, 'integration')
+    assert.equal(res.results[0].targetDir, sliceDir)
+    assert.equal(res.results[0].branch, 'feat/order-v3-s1')
+    assert.equal(res.results[0].baseBranch, 'feat/order-v3-integration')
+    assert.equal(res.results[0].integrationTargetDir, intDir)
+    assert.equal(res.results[0].integrationBranch, 'feat/order-v3-integration')
+    assert.equal(calls.some(a => a.includes('merge')), false)
+
+    const badSlice = await service.cloneRepositories({
+      platform: 'codeup',
+      mode: 'integration',
+      integration: {
+        integrationBranch: 'feat/order-v3-integration',
+        sliceBranch: 'master',
+      },
+      repositories: [{
+        name: 'repo-one',
+        path: 'repo-one',
+        httpUrl: 'https://codeup.aliyun.com/org/repo-one.git',
+      }],
+    })
+    assert.equal(badSlice.results[0].status, 'failed')
+    assert.match(badSlice.results[0].error, /slice 分支名称无效或与 integration\/发布分支冲突/)
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('cloneRepositories separates PR pure-review detached worktree from PR code-modify isolated worktree', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-pr-modes-'))
+  const baseDir = path.join(tempRoot, 'project')
+  const mainDir = path.join(baseDir, 'repo-one')
+  const reviewDir = path.join(baseDir, 'worktrees', 'repo-one', 'review-feat-pr-42')
+  const modifyDir = path.join(baseDir, 'worktrees', 'repo-one', 'feat-pr-42')
+  const worktreeAdds = []
+
+  const execFile = async (_cmd, args) => {
+    if (args.includes('clone')) return { stdout: '', stderr: '' }
+    if (args[0] === '-C') {
+      const sub = args[2]
+      if (sub === 'fetch') return { stdout: '', stderr: '' }
+      if (sub === 'rev-parse' && args[3] === 'HEAD') return { stdout: 'deadbeef12345678\n', stderr: '' }
+      if (sub === 'rev-parse') return { stdout: 'true\n', stderr: '' }
+      if (sub === 'remote') return { stdout: 'https://codeup.aliyun.com/org/repo-one.git\n', stderr: '' }
+      if (sub === 'status') return { stdout: '', stderr: '' }
+      if (sub === 'show-ref') {
+        if (args.at(-1) === 'refs/remotes/origin/feat/pr-42') return { stdout: '', stderr: '' }
+        throw new Error('missing ref')
+      }
+      if (sub === 'worktree' && args[3] === 'prune') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'list') return { stdout: '', stderr: '' }
+      if (sub === 'worktree' && args[3] === 'add') {
+        worktreeAdds.push(args)
+        return { stdout: '', stderr: '' }
+      }
+      if (sub === 'checkout') throw new Error('PR review/modify must not checkout in main repo')
+    }
+    throw new Error('Unexpected git call: ' + args.join(' '))
+  }
+
+  try {
+    const service = createCloneService({ execFile, baseDir })
+    const reviewRes = await service.cloneRepositories({
+      platform: 'codeup',
+      prActionMode: 'review',
+      branch: 'feat/pr-42',
+      repositories: [{
+        name: 'repo-one',
+        path: 'repo-one',
+        httpUrl: 'https://codeup.aliyun.com/org/repo-one.git',
+      }],
+    })
+    assert.equal(reviewRes.results[0].status, 'cloned')
+    assert.equal(reviewRes.results[0].prActionMode, 'review')
+    assert.equal(reviewRes.results[0].readonly, true)
+    assert.equal(reviewRes.results[0].targetDir, reviewDir)
+    assert.equal(reviewRes.results[0].reviewHead, 'deadbeef12345678')
+
+    await mkdir(mainDir, { recursive: true })
+    const modifyRes = await service.cloneRepositories({
+      platform: 'codeup',
+      prActionMode: 'modify',
+      branch: 'feat/pr-42',
+      repositories: [{
+        name: 'repo-one',
+        path: 'repo-one',
+        httpUrl: 'https://codeup.aliyun.com/org/repo-one.git',
+      }],
+    })
+    assert.equal(modifyRes.results[0].status, 'exists')
+    assert.equal(modifyRes.results[0].prActionMode, 'modify')
+    assert.equal(modifyRes.results[0].worktree, true)
+    assert.equal(modifyRes.results[0].targetDir, modifyDir)
+
+    assert.deepEqual(worktreeAdds, [
+      ['-C', mainDir, 'worktree', 'add', '--detach', '--', reviewDir, 'origin/feat/pr-42'],
+      ['-C', mainDir, 'worktree', 'add', '-b', 'feat/pr-42', '--', modifyDir, 'origin/feat/pr-42'],
+    ])
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('cloneRepositories applies exp exception for exp/ paths and exp/* branches without creating worktrees while still enforcing dirty and fetch gates', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-exp-'))
+  const baseDir = path.join(tempRoot, 'project')
+  const expRepoDir = path.join(baseDir, 'exp', 'dsh-plugin', 'dsh-dev-dashboard')
+  await mkdir(expRepoDir, { recursive: true })
+
+  let dirty = false
+  let fetchFails = false
+  const checkouts = []
+  const execFile = async (_cmd, args) => {
+    if (args[0] === '-C') {
+      const sub = args[2]
+      if (sub === 'rev-parse' && args[3] === '--abbrev-ref') return { stdout: 'master\n', stderr: '' }
+      if (sub === 'rev-parse') return { stdout: 'true\n', stderr: '' }
+      if (sub === 'remote') return { stdout: 'https://github.com/octocat/dsh-dev-dashboard.git\n', stderr: '' }
+      if (sub === 'status') return { stdout: dirty ? ' M src/client.js\n' : '', stderr: '' }
+      if (sub === 'fetch') {
+        if (fetchFails) throw new Error('fetch failed')
+        return { stdout: '', stderr: '' }
+      }
+      if (sub === 'show-ref') {
+        if (args.at(-1) === 'refs/remotes/origin/master') return { stdout: '', stderr: '' }
+        throw new Error('missing ref')
+      }
+      if (sub === 'checkout') {
+        checkouts.push(args.slice(3))
+        return { stdout: '', stderr: '' }
+      }
+      if (sub === 'worktree') throw new Error('exp exception must not call git worktree')
+    }
+    throw new Error('Unexpected git call: ' + args.join(' '))
+  }
+
+  try {
+    const service = createCloneService({ execFile, baseDir })
+
+    // 1. Clean exp/ repo succeeds in-place without worktree
+    const okRes = await service.cloneRepositories({
+      platform: 'github',
+      mode: 'direct',
+      worktreeBranch: 'exp/v3-trial',
+      repositories: [{
+        name: 'dsh-dev-dashboard',
+        path: 'exp/dsh-plugin/dsh-dev-dashboard',
+        httpUrl: 'https://github.com/octocat/dsh-dev-dashboard.git',
+        defaultBranch: 'master',
+      }],
+    })
+    assert.equal(okRes.results[0].status, 'exists')
+    assert.equal(okRes.results[0].targetDir, expRepoDir)
+    assert.equal(okRes.results[0].worktree, false)
+    assert.equal(okRes.results[0].expException, true)
+    assert.equal(okRes.results[0].docSyncPolicy, 'self-repo-only')
+    assert.equal(okRes.results[0].handoffDir, 'handoff/')
+    assert.deepEqual(checkouts, [['-b', 'exp/v3-trial', 'origin/master']])
+
+    // 2. Dirty exp/ repo is still blocked
+    dirty = true
+    const dirtyRes = await service.cloneRepositories({
+      platform: 'github',
+      mode: 'direct',
+      worktreeBranch: 'exp/v3-trial',
+      repositories: [{
+        name: 'dsh-dev-dashboard',
+        path: 'exp/dsh-plugin/dsh-dev-dashboard',
+        httpUrl: 'https://github.com/octocat/dsh-dev-dashboard.git',
+      }],
+    })
+    assert.equal(dirtyRes.results[0].status, 'failed')
+    assert.match(dirtyRes.results[0].error, /存在未提交的本地改动/)
+
+    // 3. Fetch failure on exp/ repo is still blocked
+    dirty = false
+    fetchFails = true
+    const fetchRes = await service.cloneRepositories({
+      platform: 'github',
+      mode: 'direct',
+      worktreeBranch: 'exp/v3-trial',
+      repositories: [{
+        name: 'dsh-dev-dashboard',
+        path: 'exp/dsh-plugin/dsh-dev-dashboard',
+        httpUrl: 'https://github.com/octocat/dsh-dev-dashboard.git',
+      }],
+    })
+    assert.equal(fetchRes.results[0].status, 'failed')
+    assert.match(fetchRes.results[0].error, /git fetch origin 失败/)
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('cloneRepositories creates a real detached PR review worktree without touching the main branch', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-pr-real-'))
+  const origin = path.join(tempRoot, 'origin.git')
+  const seed = path.join(tempRoot, 'seed')
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'tester', GIT_AUTHOR_EMAIL: 'tester@example.com',
+    GIT_COMMITTER_NAME: 'tester', GIT_COMMITTER_EMAIL: 'tester@example.com',
+  }
+  const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: gitEnv })
+  try {
+    git(tempRoot, ['init', '--bare', '-q', origin])
+    await mkdir(seed, { recursive: true })
+    git(seed, ['init', '-q'])
+    await writeFile(path.join(seed, 'README.md'), 'seed\n')
+    git(seed, ['add', 'README.md'])
+    git(seed, ['commit', '-q', '-m', 'init'])
+    git(seed, ['remote', 'add', 'origin', origin])
+    git(seed, ['push', '-q', '-u', 'origin', 'master'])
+    git(seed, ['checkout', '-q', '-b', 'feat/pr-real'])
+    await writeFile(path.join(seed, 'PR.md'), 'review me\n')
+    git(seed, ['add', 'PR.md'])
+    git(seed, ['commit', '-q', '-m', 'pr change'])
+    git(seed, ['push', '-q', '-u', 'origin', 'feat/pr-real'])
+    const prHead = git(seed, ['rev-parse', 'HEAD']).trim()
+
+    const safeUrl = 'https://example.invalid/org/app.git'
+    const execFile = async (cmd, args, options) => execFileAsync(
+      cmd,
+      args.map(arg => arg === safeUrl ? origin : arg),
+      options,
+    )
+    const service = createCloneService({ baseDir: path.join(tempRoot, 'project'), execFile })
+    const result = await service.cloneRepositories({
+      repositories: [{ name: 'app', path: 'app', httpUrl: safeUrl, sshUrl: '' }],
+      username: 'tester', platform: 'codeup', prActionMode: 'review', branch: 'feat/pr-real',
+    })
+    const item = result.results[0]
+    assert.equal(item.status, 'cloned')
+    assert.equal(item.prActionMode, 'review')
+    assert.equal(item.readonly, true)
+    assert.equal(item.reviewHead, prHead)
+    assert.equal(path.basename(item.targetDir), 'review-feat-pr-real')
+    assert.equal(git(item.targetDir, ['rev-parse', 'HEAD']).trim(), prHead)
+    assert.equal(git(item.targetDir, ['rev-parse', '--abbrev-ref', 'HEAD']).trim(), 'HEAD')
+    const mainDir = path.join(tempRoot, 'project', 'app')
+    assert.equal(git(mainDir, ['rev-parse', '--abbrev-ref', 'HEAD']).trim(), 'master')
+    assert.equal(git(mainDir, ['rev-parse', 'origin/feat/pr-real']).trim(), prHead)
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true, maxRetries: 6, retryDelay: 40 })
+  }
+})
+
+test('cloneRepositories prepares a real exp branch in place and still blocks a dirty exp repo', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-exp-real-'))
+  const origin = path.join(tempRoot, 'origin.git')
+  const seed = path.join(tempRoot, 'seed')
+  const baseDir = path.join(tempRoot, 'project')
+  const expRepoDir = path.join(baseDir, 'exp', 'plugin', 'app')
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'tester', GIT_AUTHOR_EMAIL: 'tester@example.com',
+    GIT_COMMITTER_NAME: 'tester', GIT_COMMITTER_EMAIL: 'tester@example.com',
+  }
+  const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: gitEnv })
+  try {
+    git(tempRoot, ['init', '--bare', '-q', origin])
+    await mkdir(seed, { recursive: true })
+    git(seed, ['init', '-q'])
+    await writeFile(path.join(seed, 'README.md'), 'seed\n')
+    git(seed, ['add', 'README.md'])
+    git(seed, ['commit', '-q', '-m', 'init'])
+    git(seed, ['remote', 'add', 'origin', origin])
+    git(seed, ['push', '-q', '-u', 'origin', 'master'])
+    git(seed, ['checkout', '-q', '-b', 'exp/trial'])
+    await writeFile(path.join(seed, 'EXP.md'), 'experiment\n')
+    git(seed, ['add', 'EXP.md'])
+    git(seed, ['commit', '-q', '-m', 'exp change'])
+    git(seed, ['push', '-q', '-u', 'origin', 'exp/trial'])
+    await mkdir(path.dirname(expRepoDir), { recursive: true })
+    git(tempRoot, ['clone', '-q', origin, expRepoDir])
+
+    const safeUrl = 'https://example.invalid/org/app.git'
+    const localOriginUrl = `file:///${origin.replaceAll('\\', '/')}`
+    const execFile = async (cmd, args, options) => {
+      const needsRewrite = args.includes('fetch') || args.includes('clone')
+      return execFileAsync(cmd, args, {
+        ...options,
+        env: needsRewrite
+          ? {
+              ...(options?.env || process.env),
+              GIT_CONFIG_COUNT: '1',
+              GIT_CONFIG_KEY_0: `url.${localOriginUrl}.insteadOf`,
+              GIT_CONFIG_VALUE_0: safeUrl,
+            }
+          : options?.env,
+      })
+    }
+    git(expRepoDir, ['remote', 'set-url', 'origin', safeUrl])
+    assert.equal(git(expRepoDir, ['remote', 'get-url', 'origin']).trim(), safeUrl)
+    const service = createCloneService({ baseDir, execFile })
+    const params = {
+      platform: 'github',
+      mode: 'direct',
+      worktreeBranch: 'exp/trial',
+      repositories: [{
+        name: 'app',
+        path: 'exp/plugin/app',
+        httpUrl: safeUrl,
+        defaultBranch: 'master',
+      }],
+    }
+    const result = await service.cloneRepositories(params)
+    const item = result.results[0]
+    assert.equal(item.status, 'exists', item.error)
+    assert.equal(item.targetDir, expRepoDir)
+    assert.equal(item.worktree, false)
+    assert.equal(item.expException, true)
+    assert.equal(item.docSyncPolicy, 'self-repo-only')
+    assert.equal(git(expRepoDir, ['rev-parse', '--abbrev-ref', 'HEAD']).trim(), 'exp/trial')
+    const worktrees = git(expRepoDir, ['worktree', 'list', '--porcelain']).trim().split('\n')
+      .filter(line => line.startsWith('worktree '))
+      .map(line => line.slice('worktree '.length))
+    assert.equal(worktrees.length, 1)
+    assert.equal(path.resolve(worktrees[0]), path.resolve(expRepoDir))
+
+    await writeFile(path.join(expRepoDir, 'local-note.md'), 'keep me\n')
+    const dirty = await service.cloneRepositories(params)
+    assert.equal(dirty.results[0].status, 'failed')
+    assert.match(dirty.results[0].error, /存在未提交的本地改动/)
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true, maxRetries: 6, retryDelay: 40 })
+  }
+})
+
+test('integration main worktree runs the same reuse guard as slice worktree with real git', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-clone-int-reuse-'))
+  const origin = path.join(tempRoot, 'origin.git')
+  const seed = path.join(tempRoot, 'seed')
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'tester', GIT_AUTHOR_EMAIL: 'tester@example.com',
+    GIT_COMMITTER_NAME: 'tester', GIT_COMMITTER_EMAIL: 'tester@example.com',
+  }
+  const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: gitEnv })
+  try {
+    git(tempRoot, ['init', '--bare', '-q', origin])
+    await mkdir(seed, { recursive: true })
+    git(seed, ['init', '-q'])
+    await writeFile(path.join(seed, 'README.md'), 'seed\n')
+    git(seed, ['add', 'README.md'])
+    git(seed, ['commit', '-q', '-m', 'init'])
+    git(seed, ['remote', 'add', 'origin', origin])
+    git(seed, ['push', '-q', '-u', 'origin', 'master'])
+    for (const branch of ['feat/order-v3', 'feat/order-v3-s1']) {
+      git(seed, ['checkout', '-q', '-b', branch])
+      git(seed, ['push', '-q', '-u', 'origin', branch])
+    }
+
+    const integration = {
+      integrationBranch: 'feat/order-v3',
+      sliceBranch: 'feat/order-v3-s1',
+      integrationBaseBranch: 'origin/master',
+    }
+    const safeUrl = 'https://example.invalid/org/app.git'
+    const repositories = [{ name: 'app', path: 'app', httpUrl: safeUrl, sshUrl: '' }]
+    // 真实 git 执行 clone/fetch/worktree，只把安全占位 URL 指向本地 origin。
+    const execFile = async (cmd, args, options) => execFileAsync(
+      cmd,
+      args.map(arg => arg === safeUrl ? origin : arg),
+      options,
+    )
+    const reuseCalls = []
+    const service = createCloneService({ baseDir: path.join(tempRoot, 'project'), execFile })
+    const result = await service.cloneRepositories({
+      repositories, username: 'tester', platform: 'codeup', mode: 'integration',
+      baseBranch: 'origin/master', worktreeBranch: 'feat/order-v3-s1', integration,
+      verifyReuse: async (payload) => { reuseCalls.push(payload); return { ok: true } },
+    })
+    assert.equal(result.results[0].status, 'cloned')
+    assert.ok(reuseCalls.some(call => call.branch === 'feat/order-v3'), 'integration 主 worktree 未进入复用核对')
+    assert.ok(reuseCalls.some(call => call.branch === 'feat/order-v3-s1'), 'slice worktree 未进入复用核对')
+
+    const blockedService = createCloneService({ baseDir: path.join(tempRoot, 'project-blocked'), execFile })
+    const blocked = await blockedService.cloneRepositories({
+      repositories, username: 'tester', platform: 'codeup', mode: 'integration',
+      baseBranch: 'origin/master', worktreeBranch: 'feat/order-v3-s1', integration,
+      verifyReuse: async ({ branch }) => {
+        if (branch !== 'feat/order-v3') return { ok: true }
+        const error = new Error('同名 integration 分支已被其他任务占用')
+        error.code = 'workflow-reuse-mismatch'
+        throw error
+      },
+    })
+    assert.equal(blocked.results[0].status, 'failed')
+    assert.match(blocked.results[0].error, /workflow-reuse-mismatch/)
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true, maxRetries: 6, retryDelay: 40 })
   }
 })

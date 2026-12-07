@@ -1,7 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import vm from 'node:vm'
+import { loadPromptTemplates, renderWorkflowPrompt } from '../src/workflow-prompts.js'
+import { buildDefaultWorkflowId, createWorkflowStore, validateIntegrationDispatch } from '../src/workflow-store.js'
+import { preflightWorkflowReuse } from '../src/workflow-clone-rpc.js'
+import {
+  buildReviewHandoffPacket,
+  renderDualBotReviewRequest,
+  renderSingleAgentReviewPrompt,
+  verifyDualBotReviewReport,
+} from '../src/review-handoff.js'
+
+const TASK_STATUS_TRANSITION_RULE = '云效状态约束：状态上限为「已自测」，永远不改「已完成 / 已关闭」。进场研发可自动流转「开发中」；仅当独立只读质量评审给出 pass（或 pass_with_risks 且人工逐条确认）并取得人工当次确认后，才可从 .codex-tasks/ 叶子行状态派生并流转「已自测」（细则见 ref-yunxiao.md）。若当前环境无法操作云效，不改任何完成态并在汇报中说明。'
 
 const zhDict = {
   title: 'Git 工作台', back: '返回对话',
@@ -37,8 +50,13 @@ const zhDict = {
   actionStart: '开始', actionContinue: '继续', actionHandle: '处理',
   cloneModalTitleStart: '开始任务', cloneModalTitleContinue: '继续任务',
   cloneLoading: '正在查询该任务关联的仓库，并以任务 ID 创建 git worktree…',
+  cloneLoadingWithBase: '正在查询该任务关联的仓库，并基于指定基线分支创建 git worktree…',
   cloneNoRepos: '该任务没有关联仓库，请先去关联。',
-  cloneTargetDir: '目标目录', cloneBranchInfo: '开发分支',
+  cloneTargetDir: '目标目录', cloneBranchInfo: '开发分支', cloneBaseBranchInfo: '基线分支',
+  baseBranchLabel: '基线分支（可选）',
+  baseBranchPlaceholder: '留空默认从主分支拉出（如 feat/xxx 或 origin/feat/xxx）',
+  baseBranchHint: '留空默认从主分支拉出；尚未创建任务分支/worktree 时按此基线分支创建，已创建则直接沿用。',
+  baseBranchClear: '清空基线分支',
   cloneStatusCloned: '克隆成功', cloneStatusExists: '已存在，已跳过', cloneStatusFailed: '克隆失败',
   cloneStatusWorktreeCreated: '已创建任务 worktree', cloneStatusWorktreeReused: '已复用任务 worktree',
   cloneAllSuccess: '关联仓库已准备就绪。',
@@ -118,6 +136,7 @@ const zhDict = {
   promptSettingsSaveError: '消息模板保存失败，请重试。',
   promptSettingsReadonly: '当前配置不可写，无法保存消息模板设置。',
   promptPreviewHint: '工作区已就绪。确认或修改以下消息后，将打开工作区、新建会话并发送给 AI：',
+  taskPromptPreviewHint: '确认或修改以下选项与消息后，将准备任务 worktree、打开工作区、新建会话并发送给 AI：',
   promptPreviewSend: '确认发送',
   promptPreviewSkip: '跳过发送，仅打开工作区',
   promptPreviewModel: '会话模型',
@@ -126,9 +145,254 @@ const zhDict = {
   promptPreviewModelUnavailable: '模型列表读取失败，本次会话将使用默认模型。',
   promptPreviewReasoning: '推理强度',
   promptPreviewReasoningDefault: '默认',
+  workflowModeLabel: '施工模式',
+  workflowModeDirect: 'direct（独立单票 / 简单 Bug / hotfix，默认基于 origin/master）',
+  workflowModeIntegration: 'integration（多 Slice / 大 Spec，integration + slice 双 worktree）',
+  workflowOrderLabel: '派工单',
+  workflowStatusLabel: '当前状态',
+  workflowPromptSourceError: '无法读取提示词模板真源，已停止渲染（禁止回退到静态副本）。',
+  workflowPromptCustomNote: '说明：自定义模板仅覆盖正文，外层 v3 运行边界、云效状态上限与安全门禁不可绕过。',
+  workflowPromptLoading: '正在从真源加载默认提示词模板…',
+  integrationSlugLabel: 'Feature Slug',
+  integrationSlugPlaceholder: '如 order-v3',
+  integrationBranchLabel: 'Integration 分支',
+  integrationBranchPlaceholder: '如 feat/order-v3-integration',
+  integrationSliceIdLabel: 'Slice ID',
+  integrationSliceIdPlaceholder: '如 s1',
+  integrationTriageLabel: 'Triage 状态',
+  integrationBlockedByLabel: 'Blocked by 前置切片（逗号分隔，可选）',
+  integrationBlockedByPlaceholder: '如 s0, s1',
+  integrationMergedLabel: '已合入 integration 的切片（服务端真源，只读）',
+  integrationMergedPlaceholder: '无已合入切片',
+  integrationFrontierLabel: '当前 frontier（服务端真源，只读）',
+  integrationCircuitBreakerLabel: '熔断状态（服务端真源，只读）',
+  integrationMergeAuthLabel: '人工已授权本 Spec 内部 slice ↔ integration merge（仅记录授权，dashboard 不执行 merge）',
+  integrationMergeScopePlaceholder: '授权范围说明',
+  prActionModeLabel: 'PR 处理模式',
+  prActionModeReview: '纯评审（默认只读 · 独立 detached worktree）',
+  prActionModeModify: '需要修改代码（独立 worktree · 严禁直接修改主仓库）',
+  reviewHandoffAction: '质量评审交接',
+  reviewHandoffTitle: '独立只读质量评审交接',
+  reviewHandoffNoOrder: '该任务尚未生成派工单或尚未准备工作区，请先通过「开始/继续」创建派工单。',
+  reviewHandoffIsolationNotice: '施工上下文严禁自审自签。当前平台无法自动派生全新只读上下文，生成后派工单将置为「待质量评审」，请复制完整提示词到全新干净会话（或双 Bot 评审会话）执行独立只读评审。',
+  reviewSpecLabel: 'Spec 路径 / 链接（可选）',
+  reviewSpecPlaceholder: '如 HdbsSteveRogers/project/SPEC.md',
+  reviewVerificationLabel: '研发自报验证（将自动标注为「待复核声明」，仅供参考）',
+  reviewVerificationPlaceholder: '填写实跑的 build/test/lint 命令、结果与总耗时…',
+  reviewTopologyLabel: '评审拓扑',
+  reviewTopologySingle: '单 Agent 干净会话（推荐）',
+  reviewTopologyDual: 'Orca 双 Bot（含 HEAD 一致性校验）',
+  reviewGenerateBtn: '生成独立只读评审交接包',
+  reviewCopyPromptBtn: '复制完整评审提示词',
+  reviewPromptOutputLabel: '固定只读评审提示词（粘贴到全新干净会话）',
+  reviewDualRequestLabel: 'Orca 双 Bot 评审请求模板',
+  reviewVerifyTitle: '校验评审报告（HEAD 与只读一致性）',
+  reviewVerifyPlaceholder: '粘贴独立评审输出的四级结论报告…',
+  reviewVerifyBtn: '校验报告并更新状态',
 }
 
 const source = await readFile(new URL('../dist/client.js', import.meta.url), 'utf8')
+
+/**
+ * Real local workflow RPC responder backed by a temporary `.agent-workflows/`
+ * directory, live `git-workflow-mcp/prompt-templates.mjs`, and real `review-handoff.js`.
+ */
+async function createRealWorkflowBackend({ promptTemplatesPath = '', reviewHead = 'abcdef1234567890' } = {}) {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'dsh-render-wf-'))
+  const workflowDir = path.join(tmpDir, '.agent-workflows')
+  const store = createWorkflowStore({ workflowDir })
+
+  const inFlight = new Set()
+
+  async function handleInner(endpoint, payload = {}) {
+    try {
+      if (endpoint === 'promptTemplates') {
+        const loaded = await loadPromptTemplates({ promptTemplatesPath })
+        return {
+          ok: true,
+          value: {
+            sourcePath: loaded.sourcePath,
+            mtimeMs: loaded.mtimeMs,
+            taskStart: loaded.taskStart,
+            taskContinue: loaded.taskContinue,
+            prHandle: loaded.prHandle,
+            statusTransitionRule: loaded.statusTransitionRule,
+          },
+        }
+      }
+      if (endpoint === 'renderPrompt') {
+        const kind = payload.kind || 'task-start'
+        const platform = payload.platform || 'codeup'
+        const target = kind === 'pr-handle' ? (payload.pr || {}) : (payload.issue || {})
+        const workflowId = payload.workflowId || buildDefaultWorkflowId({ platform, kind, target })
+        const mode = payload.mode || (kind === 'pr-handle' ? (payload.prActionMode === 'modify' ? 'pr-modify' : 'pr-review') : 'direct')
+        const rawBase = String(payload.baseBranch || '').trim()
+        const effectiveBaseBranch = rawBase || (mode === 'direct' ? 'origin/master' : '')
+        const existingOrder = await store.loadWorkflowOrder(workflowId)
+        const status = payload.status || existingOrder?.status || '待派发'
+        const rendered = await renderWorkflowPrompt({
+          kind,
+          platform,
+          issue: payload.issue || null,
+          pr: payload.pr || null,
+          detail: payload.detail || null,
+          autoPrompt: payload.autoPrompt || null,
+          mode,
+          baseBranch: effectiveBaseBranch,
+          explicitBaseBranch: rawBase,
+          worktreeBranch: payload.worktreeBranch || '',
+          workflowId,
+          orderFile: store.orderPath(workflowId),
+          status,
+          integration: payload.integration || null,
+          prActionMode: payload.prActionMode || '',
+          promptTemplatesPath,
+        })
+        return {
+          ok: true,
+          value: {
+            ...rendered,
+            workflowId,
+            orderFile: store.orderPath(workflowId),
+            status,
+            mode,
+            baseBranch: effectiveBaseBranch,
+          },
+        }
+      }
+      if (endpoint === 'getWorkflowOrder') {
+        const order = await store.findWorkflowOrderForTask({
+          workflowId: payload.workflowId || '',
+          taskId: payload.taskId || '',
+          branch: payload.branch || '',
+        })
+        return { ok: true, value: { order, filePath: order ? store.orderPath(order.workflowId) : '' } }
+      }
+      if (endpoint === 'preflightTaskSubmission') {
+        const result = await preflightWorkflowReuse({
+          workflowStore: store,
+          workflowId: payload.workflowId || '',
+          taskId: payload.taskId || '',
+          serialNumber: payload.serialNumber || '',
+          mode: payload.mode || '',
+          baseBranch: payload.baseBranch || '',
+          worktreeBranch: payload.worktreeBranch || '',
+          integration: payload.integration || null,
+        })
+        return { ok: true, value: result }
+      }
+      if (endpoint === 'saveWorkflowOrder') {
+        const saved = await store.saveWorkflowOrder(payload.order || payload, {
+          transitionReason: payload.transitionReason || '',
+        })
+        return { ok: true, value: saved }
+      }
+      if (endpoint === 'getIntegrationCoordination') {
+        const coordination = await store.loadIntegrationCoordination(payload.featureSlug)
+        return { ok: true, value: { featureSlug: payload.featureSlug, coordination } }
+      }
+      if (endpoint === 'saveIntegrationCoordination') {
+        const saved = await store.saveIntegrationCoordination(payload)
+        return { ok: true, value: saved }
+      }
+      if (endpoint === 'prepareReviewHandoff') {
+        const existingOrder = await store.loadWorkflowOrder(payload.workflowId)
+        const mode = payload.mode || existingOrder?.mode || 'direct'
+        const reviewWorktree = payload.reviewWorktree || existingOrder?.workspace?.path || '/Users/tester/project/worktrees/app-repo/feat-demo'
+        const reviewBranch = payload.reviewBranch || existingOrder?.workspace?.branch || 'feat/demo'
+        const baseBranch = payload.baseBranch || existingOrder?.baseBranch || 'origin/master'
+        const packet = buildReviewHandoffPacket({
+          repositoryDir: existingOrder?.workspace?.repositoryDir || reviewWorktree,
+          reviewWorktree,
+          reviewBranch,
+          baseBranch,
+          mode,
+          specRef: payload.specRef || existingOrder?.specRef || '',
+          taskName: payload.taskName || existingOrder?.target?.title || '',
+          taskUrl: payload.taskUrl || existingOrder?.target?.url || '',
+          orderFile: store.orderPath(payload.workflowId),
+          coordinationFile: existingOrder?.integration?.featureSlug ? store.coordinationPath(existingOrder.integration.featureSlug) : '',
+          selfReportedVerification: payload.selfReportedVerification || '',
+          reviewHead: payload.reviewHead || reviewHead,
+          topology: payload.topology || 'single-agent',
+        })
+        const fixedPrompt = renderSingleAgentReviewPrompt(packet)
+        const dualBotRequest = renderDualBotReviewRequest(packet)
+        const saved = await store.saveWorkflowOrder({
+          ...(existingOrder || {}),
+          workflowId: payload.workflowId,
+          status: '待质量评审',
+          specRef: packet.specRef,
+          review: { status: '待质量评审', topology: packet.topology, expectedHead: packet.reviewHead, packet },
+        }, { transitionReason: '发起独立只读质量评审交接' })
+        return {
+          ok: true,
+          value: {
+            workflowId: saved.workflowId,
+            filePath: saved.filePath,
+            order: saved.order,
+            packet,
+            fixedPrompt,
+            dualBotRequest,
+            status: '待质量评审',
+            canSpawnReadonlyContext: false,
+          },
+        }
+      }
+      if (endpoint === 'verifyReviewReport') {
+        const existingOrder = await store.loadWorkflowOrder(payload.workflowId)
+        const verification = verifyDualBotReviewReport({
+          reportText: payload.reportText,
+          currentHead: payload.currentHead || existingOrder?.review?.expectedHead || reviewHead,
+          expectedBranch: payload.expectedBranch || existingOrder?.review?.packet?.reviewBranch || existingOrder?.workspace?.branch || '',
+        })
+        if (!verification.valid) {
+          return { ok: true, value: { verification, order: existingOrder } }
+        }
+        const saved = await store.saveWorkflowOrder({
+          ...existingOrder,
+          workflowId: payload.workflowId,
+          status: verification.nextStatus,
+          review: {
+            ...(existingOrder.review || {}),
+            status: verification.nextStatus,
+            lastReport: { ...verification, verifiedAt: new Date().toISOString() },
+          },
+        }, { transitionReason: `独立评审结论：${verification.conclusion}` })
+        return { ok: true, value: { verification, order: saved.order, filePath: saved.filePath } }
+      }
+      return null
+    } catch (error) {
+      return {
+        ok: false,
+        error: {
+          code: error?.code || 'internal',
+          message: error?.message || String(error),
+        },
+      }
+    }
+  }
+
+  function handle(endpoint, payload = {}) {
+    const p = handleInner(endpoint, payload)
+    inFlight.add(p)
+    p.finally(() => { inFlight.delete(p) })
+    return p
+  }
+
+  return {
+    tmpDir,
+    workflowDir,
+    store,
+    handle,
+    async cleanup() {
+      if (inFlight.size > 0) {
+        await Promise.allSettled([...inFlight])
+      }
+      await rm(tmpDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 40 })
+    },
+  }
+}
 
 /**
  * Minimal hook-driven renderer: function components are invoked with an
@@ -195,6 +459,10 @@ function harness({ primitivesMock = {} } = {}) {
   }
   plugin.apply(ctx)
   const main = registrations.find(item => item.options.name === 'main')
+  const mainProps = {
+    t: key => zhDict[key] ?? key,
+    ...(typeof main.options.inject === 'function' ? main.options.inject() : {}),
+  }
   assert.ok(main)
   const props = { ...main.options.inject(), t: key => zhDict[key] ?? key }
 
@@ -542,7 +810,9 @@ test('account management modal lists all Git platform accounts for individual ed
   const tokenInputs = editRender.nodes.filter(node => node.tag === 'input' && node.props.type === 'password')
   assert.equal(tokenInputs.length, 1)
   assert.equal(tokenInputs[0].props.required, false)
-  const usernameInput = editRender.nodes.find(node => node.tag === 'input' && node.props.type === 'text')
+  const usernameInput = editRender.nodes.find(
+    node => node.tag === 'input' && node.props.type === 'text' && String(node.props.id || '').endsWith('-username'),
+  )
   assert.equal(usernameInput.props.value, 'octocat')
 })
 
@@ -888,6 +1158,10 @@ test('IssueWorkbench queries 20 items, fetches background total count, and loads
   }
   plugin.apply(ctx)
   const main = registrations.find(item => item.options.name === 'main')
+  const mainProps = {
+    t: key => zhDict[key] ?? key,
+    ...(typeof main.options.inject === 'function' ? main.options.inject() : {}),
+  }
 
   function findIssueWorkbench(node) {
     if (!node || typeof node !== 'object') return null
@@ -1018,6 +1292,8 @@ test('renders TaskCloneModal for empty repositories and multi-repo clone results
 })
 
 test('clicking Start or Continue selects the issue and triggers cloneRepos RPC', async () => {
+  const wf = await createRealWorkflowBackend()
+  try {
   const rpcCalls = []
   const startIssue = makeIssue({ id: 'issue-start', serialNumber: 'TASK-START', title: '待开始任务', statusStageId: '1' })
   const continueIssue = makeIssue({ id: 'issue-continue', serialNumber: 'TASK-CONT', title: '进行中任务', statusStageId: '2', categoryId: 'Bug', workitemType: { id: 'bug', name: '缺陷' } })
@@ -1117,6 +1393,8 @@ test('clicking Start or Continue selects the issue and triggers cloneRepos RPC',
           },
         }
       }
+      const wfRes = await wf.handle(endpoint, payload)
+      if (wfRes) return wfRes
       throw new Error(`Unexpected RPC: ${endpoint}`)
     },
   }
@@ -1170,6 +1448,10 @@ test('clicking Start or Continue selects the issue and triggers cloneRepos RPC',
   })
 
   const main = registrations.find(item => item.options.name === 'main')
+  const mainProps = {
+    t: key => zhDict[key] ?? key,
+    ...(typeof main.options.inject === 'function' ? main.options.inject() : {}),
+  }
   function findIssueWorkbench(node) {
     if (!node || typeof node !== 'object') return null
     if (Array.isArray(node)) {
@@ -1250,12 +1532,22 @@ test('clicking Start or Continue selects the issue and triggers cloneRepos RPC',
   const promptText = promptRequest.content[0].text
   assert.match(promptText, /Matt Pocock Skills/)
   assert.match(promptText, /\.scratch\//)
-  assert.match(promptText, /\/implement/)
-  assert.match(promptText, /不要使用 \/implement-spec/)
-  assert.match(promptText, /不要自动领取或开启/)
+  assert.match(promptText, /不用 `\/implement-spec` 连续跑下一单/)
+  assert.match(promptText, /严禁越界或自动领下一单/)
   assert.match(promptText, /\/prototype/)
-  assert.match(promptText, /\/handoff/)
   assert.match(promptText, /\/retro/)
+  assert.match(promptText, /barbara-minto-perspective/)
+  assert.match(promptText, /scenario-analysis/)
+  assert.match(promptText, /database-table-design/)
+  assert.match(promptText, /taskmaster/)
+  assert.match(promptText, /fast-context/)
+  assert.match(promptText, /HdbsSteveRogers/)
+  assert.match(promptText, /Blocked by/)
+  assert.match(promptText, /待质量评审/)
+  assert.match(promptText, /CONTEXT\.md/)
+  assert.match(promptText, /【v3 运行边界与派工约束/)
+  assert.match(promptText, /- 基线分支：origin\/master/)
+  assert.equal(promptText.split(TASK_STATUS_TRANSITION_RULE).length - 1, 1)
   assert.match(promptText, /修复登录超时/)
   assert.match(promptText, /完整描述：把登录超时改为 60s/)
 
@@ -1268,11 +1560,22 @@ test('clicking Start or Continue selects the issue and triggers cloneRepos RPC',
   assert.equal(sessionCalls.create.length, 1)
 
   const cloneCalls = rpcCalls.filter(call => call.endpoint === 'cloneRepos')
-  assert.deepEqual(JSON.parse(JSON.stringify(cloneCalls.map(call => call.payload))), [
-    { accountId: 'acc-1', organizationId: 'org-1', issueId: 'issue-start', worktreeBranch: 'feat/TASK-START' },
-    { accountId: 'acc-1', organizationId: 'org-1', issueId: 'issue-continue', worktreeBranch: 'bug/TASK-CONT' },
-    { accountId: 'acc-1', organizationId: 'org-1', issueId: 'issue-continue', worktreeBranch: 'bug/TASK-CONT' },
+  assert.equal(cloneCalls.length, 3)
+  assert.deepEqual(cloneCalls.map(call => ({
+    accountId: call.payload.accountId,
+    organizationId: call.payload.organizationId,
+    issueId: call.payload.issueId,
+    worktreeBranch: call.payload.worktreeBranch,
+    mode: call.payload.mode,
+  })), [
+    { accountId: 'acc-1', organizationId: 'org-1', issueId: 'issue-start', worktreeBranch: 'feat/TASK-START', mode: 'direct' },
+    { accountId: 'acc-1', organizationId: 'org-1', issueId: 'issue-continue', worktreeBranch: 'bug/TASK-CONT', mode: 'direct' },
+    { accountId: 'acc-1', organizationId: 'org-1', issueId: 'issue-continue', worktreeBranch: 'bug/TASK-CONT', mode: 'direct' },
   ])
+  assert.ok(cloneCalls.every(call => typeof call.payload.workflowId === 'string' && call.payload.workflowId.length > 0))
+  } finally {
+    await wf.cleanup()
+  }
 })
 
 test('places view mode selector between account selector and manage accounts button, and renders repository view with clone button and workspace prompt', () => {
@@ -1545,6 +1848,10 @@ test('RepoWorkbench clones selected repo, prompts to create workspace, and creat
   })
 
   const main = registrations.find(item => item.options.name === 'main')
+  const mainProps = {
+    t: key => zhDict[key] ?? key,
+    ...(typeof main.options.inject === 'function' ? main.options.inject() : {}),
+  }
   // Render GitWorkbenchPage once with viewMode='repos' to extract RepoWorkbench
   let pageSlotIdx = 0
   const savedUseState = React.useState
@@ -1779,6 +2086,8 @@ test('view mode dropdown includes 查看 PR below 查看任务 and 查看仓库,
 })
 
 test('clicking Start on an open PR clones its repository, opens workspace, and launches a PR handling session', async () => {
+  const wf = await createRealWorkflowBackend()
+  try {
   const rpcCalls = []
   const createdWorkspaces = []
   const openedWorkspaces = []
@@ -1928,6 +2237,8 @@ test('clicking Start on an open PR clones its repository, opens workspace, and l
           },
         }
       }
+      const wfRes = await wf.handle(endpoint, payload)
+      if (wfRes) return wfRes
       throw new Error(`Unexpected RPC: ${endpoint}`)
     },
   }
@@ -1978,6 +2289,10 @@ test('clicking Start on an open PR clones its repository, opens workspace, and l
   })
 
   const main = registrations.find(item => item.options.name === 'main')
+  const mainProps = {
+    t: key => zhDict[key] ?? key,
+    ...(typeof main.options.inject === 'function' ? main.options.inject() : {}),
+  }
   let pageSlotIdx = 0
   const savedUseState = React.useState
   React.useState = (initial) => {
@@ -2060,17 +2375,32 @@ test('clicking Start on an open PR clones its repository, opens workspace, and l
   assert.ok(sentPrompts[0].content[0].text.includes('Detailed PR markdown body'))
   assert.ok(sentPrompts[0].content[0].text.includes('https://github.com/octocat/demo-app/pull/12'))
   assert.ok(sentPrompts[0].content[0].text.includes('/code-review'))
-  assert.ok(sentPrompts[0].content[0].text.includes('/prototype'))
   assert.ok(sentPrompts[0].content[0].text.includes('/retro'))
+  assert.ok(sentPrompts[0].content[0].text.includes('barbara-minto-perspective'))
+  assert.ok(sentPrompts[0].content[0].text.includes('scenario-analysis'))
+  assert.ok(sentPrompts[0].content[0].text.includes('待质量评审'))
+  assert.ok(sentPrompts[0].content[0].text.includes('严禁自行 merge、push、发布或关闭 PR'))
+  assert.equal(sentPrompts[0].content[0].text.includes('PR 描述或任务明确要求'), false)
   assert.equal(stateSlots[8].status, 'idle')
 
   const cloneCall = rpcCalls.find(call => call.endpoint === 'cloneRepo')
-  assert.deepEqual(JSON.parse(JSON.stringify(cloneCall.payload)), {
+  assert.deepEqual({
+    accountId: cloneCall.payload.accountId,
+    organizationId: cloneCall.payload.organizationId,
+    repositoryId: cloneCall.payload.repositoryId,
+    branch: cloneCall.payload.branch,
+    prActionMode: cloneCall.payload.prActionMode,
+  }, {
     accountId: 'acc-gh',
     organizationId: 'octocat',
     repositoryId: 'octocat/demo-app',
     branch: 'feat/prs',
+    prActionMode: 'review',
   })
+  assert.ok(typeof cloneCall.payload.workflowId === 'string' && cloneCall.payload.workflowId.length > 0)
+  } finally {
+    await wf.cleanup()
+  }
 })
 
 test('FilterableSelect option buttons disable flex shrinking inside scrollable flex column', () => {
@@ -2203,6 +2533,8 @@ test('prompt settings modal lets users edit and save custom templates and toggle
 })
 
 test('supports custom start/continue templates, disabled auto-send, and confirm-before-send preview editing', async () => {
+  const wf = await createRealWorkflowBackend()
+  try {
   const startIssue = makeIssue({ id: 'issue-s', title: '新任务A', serialNumber: 'T-1', statusStageId: '1' })
   const continueIssue = makeIssue({ id: 'issue-c', title: '进行中B', serialNumber: 'T-2', statusStageId: '2' })
 
@@ -2287,6 +2619,8 @@ test('supports custom start/continue templates, disabled auto-send, and confirm-
             },
           }
         }
+        const wfRes = await wf.handle(endpoint, payload)
+        if (wfRes) return wfRes
         throw new Error(`Unexpected RPC: ${endpoint}`)
       },
     }
@@ -2324,6 +2658,10 @@ test('supports custom start/continue templates, disabled auto-send, and confirm-
     })
 
     const main = registrations.find(item => item.options.name === 'main')
+  const mainProps = {
+    t: key => zhDict[key] ?? key,
+    ...(typeof main.options.inject === 'function' ? main.options.inject() : {}),
+  }
     function findNode(node, name) {
       if (!node || typeof node !== 'object') return null
       if (Array.isArray(node)) { for (const c of node) { const f = findNode(c, name); if (f) return f }; return null }
@@ -2389,14 +2727,18 @@ test('supports custom start/continue templates, disabled auto-send, and confirm-
     return { previewStatus, previewDraft, openedWorkspaces, focusedSessions, sessionCalls, finalStatus: stateSlots[6].status }
   }
 
-  // 1. Custom taskStart template
+  // 1. Custom taskStart template (layered inside non-bypassable v3 runtime boundary & safety gates)
   const startRes = await runTaskAction({
     autoPrompt: { enabled: true, confirmBeforeSend: false, taskStart: 'START {{serial}}: {{title}} | {{description}}', taskContinue: 'CONT {{serial}}' },
     actionIndex: 0,
   })
   assert.equal(startRes.openedWorkspaces[0], 'ws-9')
   assert.equal(startRes.focusedSessions[0], 'sess-9')
-  assert.equal(startRes.sessionCalls.prompt[0].content[0].text, 'START T-1: 新任务A | 详情-T-1')
+  const startSentText = startRes.sessionCalls.prompt[0].content[0].text
+  assert.ok(startSentText.includes('【v3 运行边界与派工约束（外层强制生效，自定义模板不可绕过）】'))
+  assert.ok(startSentText.includes('START T-1: 新任务A | 详情-T-1'))
+  assert.ok(startSentText.includes(TASK_STATUS_TRANSITION_RULE))
+  assert.ok(startSentText.includes('施工上下文严禁自审自签'))
 
   // 2. Custom taskContinue template creates a new session and sends continue template
   const contRes = await runTaskAction({
@@ -2404,7 +2746,10 @@ test('supports custom start/continue templates, disabled auto-send, and confirm-
     actionIndex: 1,
   })
   assert.equal(contRes.sessionCalls.create.length, 1)
-  assert.equal(contRes.sessionCalls.prompt[0].content[0].text, 'CONT T-2: 进行中B')
+  const contSentText = contRes.sessionCalls.prompt[0].content[0].text
+  assert.ok(contSentText.includes('【v3 运行边界与派工约束'))
+  assert.ok(contSentText.includes('CONT T-2: 进行中B'))
+  assert.ok(contSentText.includes(TASK_STATUS_TRANSITION_RULE))
 
   // 3. Disabled auto-send opens workspace without creating a session
   const disabledRes = await runTaskAction({
@@ -2423,7 +2768,9 @@ test('supports custom start/continue templates, disabled auto-send, and confirm-
     editedText: 'EDITED BY USER: T-1',
   })
   assert.equal(confirmSendRes.previewStatus, 'confirm-prompt')
-  assert.equal(confirmSendRes.previewDraft, 'DRAFT T-1')
+  assert.ok(confirmSendRes.previewDraft.includes('【v3 运行边界与派工约束'))
+  assert.ok(confirmSendRes.previewDraft.includes('DRAFT T-1'))
+  assert.ok(confirmSendRes.previewDraft.includes(TASK_STATUS_TRANSITION_RULE))
   assert.equal(confirmSendRes.openedWorkspaces[0], 'ws-9')
   assert.equal(confirmSendRes.sessionCalls.prompt[0].content[0].text, 'EDITED BY USER: T-1')
 
@@ -2462,9 +2809,14 @@ test('supports custom start/continue templates, disabled auto-send, and confirm-
   assert.equal(optOutRes.previewStatus, 'idle')
   assert.equal(optOutRes.sessionCalls.prompt.length, 1)
   assert.ok(optOutRes.sessionCalls.prompt[0].content[0].text.includes('进行中B'))
+  } finally {
+    await wf.cleanup()
+  }
 })
 
 test('sends task continue prompt reliably when DSH connects workspace or unmounts panel on openWorkspace', async () => {
+  const wf = await createRealWorkflowBackend()
+  try {
   const continueIssue = makeIssue({ id: 'issue-cont', title: '继续开发任务', serialNumber: 'T-42', statusStageId: '2' })
 
   async function runScenario({ withConnectWorkspace, promptError = null }) {
@@ -2538,7 +2890,7 @@ test('sends task continue prompt reliably when DSH connects workspace or unmount
     }
 
     const rpc = {
-      async call(_channel, endpoint) {
+      async call(_channel, endpoint, payload) {
         if (endpoint === 'load') {
           return { ok: true, value: issueData({ items: [continueIssue], totalCount: 1, hasMore: false, truncated: false }) }
         }
@@ -2555,6 +2907,8 @@ test('sends task continue prompt reliably when DSH connects workspace or unmount
             },
           }
         }
+        const wfRes = await wf.handle(endpoint, payload)
+        if (wfRes) return wfRes
         throw new Error(`Unexpected RPC: ${endpoint}`)
       },
     }
@@ -2621,6 +2975,10 @@ test('sends task continue prompt reliably when DSH connects workspace or unmount
     })
 
     const main = registrations.find(item => item.options.name === 'main')
+  const mainProps = {
+    t: key => zhDict[key] ?? key,
+    ...(typeof main.options.inject === 'function' ? main.options.inject() : {}),
+  }
     function findNode(node, name) {
       if (!node || typeof node !== 'object') return null
       if (Array.isArray(node)) { for (const c of node) { const f = findNode(c, name); if (f) return f }; return null }
@@ -2703,9 +3061,14 @@ test('sends task continue prompt reliably when DSH connects workspace or unmount
   ])
   assert.equal(failRes.cloneState.status, 'done')
   assert.ok(failRes.cloneState.error.includes('model unavailable'))
+  } finally {
+    await wf.cleanup()
+  }
 })
 
 test('confirm-prompt preview can pick a session model applied before the prompt sends', async () => {
+  const wf = await createRealWorkflowBackend()
+  try {
   const startIssue = makeIssue({ id: 'issue-m', title: '模型任务A', serialNumber: 'T-M1', statusStageId: '1' })
 
   const catalogPayload = {
@@ -2814,6 +3177,8 @@ test('confirm-prompt preview can pick a session model applied before the prompt 
             },
           }
         }
+        const wfRes = await wf.handle(endpoint, payload)
+        if (wfRes) return wfRes
         throw new Error(`Unexpected RPC: ${endpoint}`)
       },
     }
@@ -2865,6 +3230,10 @@ test('confirm-prompt preview can pick a session model applied before the prompt 
     })
 
     const main = registrations.find(item => item.options.name === 'main')
+  const mainProps = {
+    t: key => zhDict[key] ?? key,
+    ...(typeof main.options.inject === 'function' ? main.options.inject() : {}),
+  }
     function findNode(node, name) {
       if (!node || typeof node !== 'object') return null
       if (Array.isArray(node)) { for (const c of node) { const f = findNode(c, name); if (f) return f } return null }
@@ -3036,4 +3405,1799 @@ test('confirm-prompt preview can pick a session model applied before the prompt 
   assert.ok(skipSelect, 'skip path must still apply the picked model')
   assert.equal(skipSelect[1].sessionId, 'sess-opened')
   assert.equal(skipped.sessionEvents.some(event => event[0] === 'prompt'), false)
+  } finally {
+    await wf.cleanup()
+  }
+})
+
+test('default task and PR prompt templates load from live truth-source and enforce v3 constraints without static fallback', async () => {
+  const wf = await createRealWorkflowBackend()
+  try {
+    const requiredV3Keywords = [
+      'barbara-minto-perspective',
+      'scenario-analysis',
+      'database-table-design',
+      'taskmaster',
+      'fast-context',
+      'HdbsSteveRogers',
+      'Blocked by',
+      '待质量评审',
+      'CONTEXT.md',
+    ]
+    const forbiddenLegacyPhrases = [
+      '自测通过后，必须将任务状态变更为',
+      '只保存到本地',
+      'GLOSSARY',
+      'PR 描述或任务明确要求',
+    ]
+
+    // Verify client.js contains ZERO static fallback template constants
+    assert.equal(source.includes('DEFAULT_TASK_START_TEMPLATE'), false)
+    assert.equal(source.includes('DEFAULT_TASK_CONTINUE_TEMPLATE'), false)
+    assert.equal(source.includes('DEFAULT_PR_HANDLE_TEMPLATE'), false)
+
+    // Mount PromptSettingsModal with live promptTemplates RPC and verify all 3 tabs
+    const loaded = await wf.handle('promptTemplates', {})
+    assert.equal(loaded.ok, true)
+    assert.ok(loaded.value.sourcePath.endsWith('prompt-templates.mjs'))
+
+    for (const tabId of ['taskStart', 'taskContinue', 'prHandle']) {
+      const templateText = String(loaded.value[tabId] || '')
+      for (const kw of requiredV3Keywords) {
+        assert.ok(templateText.includes(kw), `${tabId} truth-source template missing "${kw}"`)
+      }
+      for (const legacy of forbiddenLegacyPhrases) {
+        assert.equal(templateText.includes(legacy), false, `${tabId} truth-source template must not contain legacy "${legacy}"`)
+      }
+      if (tabId === 'taskStart' || tabId === 'taskContinue') {
+        assert.equal(templateText.split(TASK_STATUS_TRANSITION_RULE).length - 1, 1, `${tabId} must include TASK_STATUS_TRANSITION_RULE once`)
+      }
+    }
+  } finally {
+    await wf.cleanup()
+  }
+})
+
+test('confirm-prompt modal hosts optional baseBranch with confirm-first cloning, non-destructive prompt sync, existing-branch reuse, inline error recovery, and backward-compatible direct mode', async () => {
+  const workflowBackends = []
+  try {
+  const issueA = makeIssue({ id: 'issue-int-a', title: '多 Slice 集成任务 A', serialNumber: 'EWUX-9001', statusStageId: '1' })
+  const issueB = makeIssue({ id: 'issue-int-b', title: '独立任务 B', serialNumber: 'EWUX-9002', statusStageId: '2' })
+
+  const catalogPayload = {
+    default: { provider: 'deepseek', model: 'deepseek-chat' },
+    routableProviders: ['deepseek'],
+    groups: [
+      {
+        id: 'deepseek',
+        name: 'DeepSeek',
+        models: [
+          { id: 'deepseek-chat', name: 'DeepSeek Chat' },
+          {
+            id: 'deepseek-reasoner',
+            name: 'DeepSeek Reasoner',
+            reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+          },
+        ],
+      },
+    ],
+    failures: [],
+  }
+
+  async function createWorkbenchHarness({
+    autoPrompt = { enabled: true, confirmBeforeSend: true },
+    cloneResponder = null,
+    withModelApi = true,
+  } = {}) {
+    const wf = await createRealWorkflowBackend()
+    workflowBackends.push(wf)
+    let definition
+    const context = {
+      window: {
+        __ModuleLoader__: { load(value) { definition = value } },
+        innerHeight: 800,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      console, AbortController, Intl, Date, URL,
+    }
+    vm.runInNewContext(source, context)
+
+    const stateSlots = []
+    const refSlots = []
+    const effectSlots = []
+    let stateIdx = 0
+    let refIdx = 0
+    let effectIdx = 0
+    let pendingEffects = []
+    let latestTree = null
+    let scheduled = false
+    function scheduleRerender() {
+      if (scheduled) return
+      scheduled = true
+      queueMicrotask(() => { scheduled = false; rerender() })
+    }
+    const React = {
+      createElement(type, props, ...children) { return { type, props: props || {}, children } },
+      useState(initial) {
+        const idx = stateIdx++
+        if (!(idx in stateSlots)) stateSlots[idx] = typeof initial === 'function' ? initial() : initial
+        const setState = (updater) => {
+          stateSlots[idx] = typeof updater === 'function' ? updater(stateSlots[idx]) : updater
+          scheduleRerender()
+        }
+        return [stateSlots[idx], setState]
+      },
+      useRef(initial) {
+        const idx = refIdx++
+        if (!(idx in refSlots)) refSlots[idx] = { current: initial }
+        return refSlots[idx]
+      },
+      useCallback(fn) { return fn },
+      useEffect(effect, deps) {
+        const idx = effectIdx++
+        const prev = effectSlots[idx]
+        const changed = !prev || !deps || deps.some((d, i) => !Object.is(d, prev.deps[i]))
+        if (changed) pendingEffects.push({ idx, effect, deps })
+      },
+      useSyncExternalStore(_sub, getSnapshot) { return getSnapshot() },
+      useId() { return 'test-id' },
+    }
+    const plugin = definition.factory((name) => {
+      if (name === 'react') return React
+      if (name === '@deepseek-ai/dsh-client-ui-primitives') return {}
+      throw new Error(`Unexpected require: ${name}`)
+    })
+
+    const registrations = []
+    const rpcCalls = []
+    const openedWorkspaces = []
+    const sessionEvents = []
+
+    const rpc = {
+      async call(_channel, endpoint, payload) {
+        rpcCalls.push({ endpoint, payload: JSON.parse(JSON.stringify(payload || {})) })
+        if (endpoint === 'load') {
+          return {
+            ok: true,
+            value: {
+              organizations: [{ id: 'org-1', name: '我的组织' }],
+              projects: [{ id: 'proj-1', name: '项目一' }],
+              selectedOrganizationId: 'org-1',
+              selectedProjectId: 'all',
+              items: [issueA, issueB],
+              hasMore: false,
+              nextCursor: null,
+              totalCount: 2,
+            },
+          }
+        }
+        if (endpoint === 'detail') {
+          const matched = payload.issueId === issueB.id ? issueB : issueA
+          return { ok: true, value: { ...matched, description: `描述-${matched.serialNumber}` } }
+        }
+        if (endpoint === 'cloneRepos') {
+          if (typeof cloneResponder === 'function') {
+            return cloneResponder(payload, rpcCalls.filter(c => c.endpoint === 'cloneRepos').length)
+          }
+          return {
+            ok: true,
+            value: {
+              empty: false,
+              baseDir: '/Users/tester/project',
+              results: [{
+                name: 'app-repo',
+                path: 'app-repo',
+                targetDir: `/Users/tester/project/worktrees/app-repo/${payload.worktreeBranch.replace('/', '-')}`,
+                status: 'cloned',
+                branch: payload.worktreeBranch,
+                baseBranch: payload.baseBranch || 'origin/master',
+                worktree: true,
+                worktreeCreated: true,
+                error: '',
+              }],
+            },
+          }
+        }
+        const wfRes = await wf.handle(endpoint, payload)
+        if (wfRes) return wfRes
+        return { ok: true, value: {} }
+      },
+    }
+    const workspaces = {
+      async create(input) { return { workspaceId: `ws-${openedWorkspaces.length + 1}`, path: input.path } },
+    }
+    const uiWorkspace = {
+      async openWorkspace(workspaceId) { openedWorkspaces.push(workspaceId) },
+    }
+    const sessionRemote = {
+      async create(req) { sessionEvents.push(['create', req]); return { ok: true, value: { sessionId: 'sess-int' } } },
+      async prompt(req) { sessionEvents.push(['prompt', req]); return { ok: true, value: { accepted: true } } },
+    }
+    if (withModelApi) {
+      sessionRemote.modelCatalog = async () => ({ ok: true, value: catalogPayload })
+      sessionRemote.selectModel = async (req) => {
+        sessionEvents.push(['selectModel', JSON.parse(JSON.stringify(req))])
+        return { ok: true, value: { selected: { provider: req.provider, model: req.model } } }
+      }
+    }
+
+    plugin.apply({
+      effect(setup) { return setup() },
+      locale: { register() { return () => {} }, bind() { return key => zhDict[key] ?? key } },
+      configForms: {
+        get: () => ({
+          getSnapshot: () => ({
+            ...accountSnapshot(),
+            value: { ...accountSnapshot().value, autoPrompt },
+          }),
+          subscribe: () => () => {},
+        }),
+      },
+      remote: { credentials: {}, session: sessionRemote },
+      connection: { rpc },
+      workspaces,
+      uiWorkspace,
+      layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }) }, selectPanel() {} },
+      slots: {
+        inject(_owner, setup) { return setup() },
+        register(options, component) { registrations.push({ options, component }); return () => {} },
+      },
+    })
+
+    const main = registrations.find(item => item.options.name === 'main')
+  const mainProps = {
+    t: key => zhDict[key] ?? key,
+    ...(typeof main.options.inject === 'function' ? main.options.inject() : {}),
+  }
+    function findNode(node, fnName) {
+      if (!node || typeof node !== 'object') return null
+      if (Array.isArray(node)) {
+        for (const child of node) {
+          const found = findNode(child, fnName)
+          if (found) return found
+        }
+        return null
+      }
+      if (typeof node.type === 'function' && node.type.name === fnName) return node
+      if (typeof node.type === 'function') return findNode(node.type({ ...node.props, children: node.children }), fnName)
+      return findNode(node.children, fnName)
+    }
+    const mainTree = React.createElement(main.component, { ...main.options.inject(), t: key => zhDict[key] ?? key })
+    const workbenchNode = findNode(mainTree, 'IssueWorkbench')
+    const IssueWorkbench = workbenchNode.type
+    const workbenchProps = workbenchNode.props
+
+    const RENDERABLE = new Set(['IssueListItem', 'TaskCloneModal', 'DialogModal', 'NativeSelect'])
+    function collect(node, predicate, list = []) {
+      if (!node || typeof node !== 'object') return list
+      if (Array.isArray(node)) { node.forEach(child => collect(child, predicate, list)); return list }
+      if (typeof node.type === 'function') {
+        if (RENDERABLE.has(node.type.name)) {
+          collect(node.type({ ...node.props, children: node.children }), predicate, list)
+        }
+        return list
+      }
+      if (predicate(node)) list.push(node)
+      if (node.props?.footer) collect(node.props.footer, predicate, list)
+      if (Array.isArray(node.children)) node.children.forEach(child => collect(child, predicate, list))
+      return list
+    }
+
+    function collectTexts(node, list = []) {
+      if (node === null || node === undefined || node === false || node === true) return list
+      if (typeof node === 'string' || typeof node === 'number') { list.push(String(node)); return list }
+      if (Array.isArray(node)) { node.forEach(child => collectTexts(child, list)); return list }
+      if (typeof node !== 'object') return list
+      if (typeof node.type === 'function') {
+        if (RENDERABLE.has(node.type.name)) {
+          collectTexts(node.type({ ...node.props, children: node.children }), list)
+        }
+        return list
+      }
+      if (Array.isArray(node.children)) node.children.forEach(child => collectTexts(child, list))
+      return list
+    }
+
+    function rerender() {
+      stateIdx = 0
+      refIdx = 0
+      effectIdx = 0
+      pendingEffects = []
+      latestTree = IssueWorkbench(workbenchProps)
+      const effectsToRun = pendingEffects
+      pendingEffects = []
+      for (const item of effectsToRun) {
+        effectSlots[item.idx]?.cleanup?.()
+        effectSlots[item.idx] = { deps: item.deps, cleanup: undefined }
+        const cleanup = item.effect()
+        effectSlots[item.idx].cleanup = typeof cleanup === 'function' ? cleanup : undefined
+      }
+    }
+
+    const settle = (ms = 25) => new Promise(resolve => setTimeout(resolve, ms))
+
+    return {
+      rerender,
+      settle,
+      getTree: () => latestTree,
+      getCloneState: () => stateSlots[6],
+      collect: pred => collect(latestTree, pred),
+      collectTexts: () => collectTexts(latestTree).join(' '),
+      rpcCalls,
+      openedWorkspaces,
+      sessionEvents,
+      workflowBackend: wf,
+    }
+  }
+
+  // 1. Toolbar has NO baseBranch input; clicking Start opens confirm-prompt WITHOUT calling cloneRepos;
+  //    canceling triggers 0 cloneRepos calls; reopening on another task resets baseBranch to empty.
+  {
+    const h = await createWorkbenchHarness()
+    h.rerender()
+    await h.settle()
+
+    assert.equal(h.collect(n => n.type === 'input' && n.props?.['data-role'] === 'base-branch-input').length, 0,
+      'top toolbar must not render baseBranch input')
+
+    const actionBtns = h.collect(n => n.type === 'button' && String(n.props?.className).includes('__taskActionBtn'))
+    assert.equal(actionBtns.length, 2)
+    actionBtns[0].props.onClick({ stopPropagation() {} })
+    await h.settle()
+
+    assert.equal(h.getCloneState().status, 'confirm-prompt')
+    assert.equal(h.rpcCalls.filter(c => c.endpoint === 'cloneRepos').length, 0,
+      'opening confirm-prompt must NOT call cloneRepos yet')
+    assert.equal(h.rpcCalls.filter(c => c.endpoint === 'detail').length, 1)
+
+    // Modal renders both model-picker and base-branch-picker with clear explanation
+    assert.equal(h.collect(n => n.props?.['data-role'] === 'model-picker').length, 1)
+    assert.equal(h.collect(n => n.props?.['data-role'] === 'base-branch-picker').length, 1)
+    const modalInput = h.collect(n => n.type === 'input' && n.props?.['data-role'] === 'base-branch-input')[0]
+    assert.ok(modalInput, 'confirm modal must contain optional baseBranch input')
+    assert.equal(modalInput.props.value, '')
+    assert.ok(h.collectTexts().includes('尚未创建任务分支/worktree'))
+    assert.ok(h.collectTexts().includes('已创建则直接沿用'))
+
+    // Fill a baseBranch, then Cancel — must NOT call cloneRepos and must NOT leak to task B
+    modalInput.props.onChange({ target: { value: 'feat/abandoned' } })
+    await h.settle(15)
+    assert.equal(h.getCloneState().baseBranch, 'feat/abandoned')
+    const cancelBtn = h.collect(n => n.type === 'button' && n.children?.[0] === '取消')[0]
+    assert.ok(cancelBtn)
+    cancelBtn.props.onClick()
+    await h.settle(15)
+    assert.equal(h.getCloneState().status, 'idle')
+    assert.equal(h.rpcCalls.filter(c => c.endpoint === 'cloneRepos').length, 0,
+      'canceling confirm-prompt must never call cloneRepos')
+
+    // Open confirm-prompt for task B -> baseBranch defaults back to empty (boundary shows origin/master; meta block has no custom baseBranch)
+    const nextActionBtns = h.collect(n => n.type === 'button' && String(n.props?.className).includes('__taskActionBtn'))
+    nextActionBtns[1].props.onClick({ stopPropagation() {} })
+    await h.settle()
+    assert.equal(h.getCloneState().status, 'confirm-prompt')
+    assert.equal(h.getCloneState().baseBranch, '')
+    assert.equal(h.getCloneState().promptDraft.includes('- 基线分支：feat/abandoned'), false)
+    assert.ok(h.getCloneState().promptDraft.includes('- 基线分支：origin/master'))
+  }
+
+  // 2. Typing / modifying / clearing baseBranch syncs `- 基线分支：` line without overwriting manual edits,
+  //    then confirming forwards trimmed baseBranch to cloneRepos, applies selected model, and sends final prompt.
+  {
+    const h = await createWorkbenchHarness()
+    h.rerender()
+    await h.settle()
+
+    const startBtn = h.collect(n => n.type === 'button' && String(n.props?.className).includes('__taskActionBtn'))[0]
+    startBtn.props.onClick({ stopPropagation() {} })
+    await h.settle()
+
+    // User manually edits prompt draft first
+    const ta = h.collect(n => n.type === 'textarea')[0]
+    const manualDraft = `【手动前置说明】\n${h.getCloneState().promptDraft}\n【手动尾部备注】`
+    ta.props.onChange({ target: { value: manualDraft } })
+    await h.settle(15)
+
+    // Pick a session model
+    const modelSelect = h.collect(n => n.type === 'select' && String(n.props?.className).includes('__modelSelect'))[0]
+    modelSelect.props.onChange({ target: { value: '["deepseek","deepseek-reasoner"]' } })
+    await h.settle(15)
+
+    // Type baseBranch -> inserts `- 基线分支：feat/epic-1` right before `- 链接：`, keeping manual edits
+    const getBaseInput = () => h.collect(n => n.type === 'input' && n.props?.['data-role'] === 'base-branch-input')[0]
+    getBaseInput().props.onChange({ target: { value: 'feat/epic-1' } })
+    await h.settle(15)
+    let draft = h.getCloneState().promptDraft
+    assert.ok(draft.startsWith('【手动前置说明】\n'))
+    assert.ok(draft.endsWith('\n【手动尾部备注】'))
+    assert.ok(draft.includes('- 基线分支：feat/epic-1\n- 链接：'))
+    assert.equal(h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'clear-base-branch').length, 1)
+
+    // Modify baseBranch -> updates the line in place without touching manual edits
+    getBaseInput().props.onChange({ target: { value: '  origin/feat/epic-2  ' } })
+    await h.settle(15)
+    draft = h.getCloneState().promptDraft
+    assert.ok(draft.startsWith('【手动前置说明】\n'))
+    assert.ok(draft.endsWith('\n【手动尾部备注】'))
+    assert.equal(draft.includes('feat/epic-1'), false)
+    assert.ok(draft.includes('- 基线分支：origin/feat/epic-2\n- 链接：'))
+
+    // Clear baseBranch -> removes custom `- 基线分支：` from meta block and resets boundary to origin/master without touching manual edits
+    const clearBtn = h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'clear-base-branch')[0]
+    clearBtn.props.onClick()
+    await h.settle(15)
+    draft = h.getCloneState().promptDraft
+    assert.equal(h.getCloneState().baseBranch, '')
+    assert.equal(draft.includes('origin/feat/epic-2'), false)
+    assert.ok(draft.includes('- 基线分支：origin/master'))
+    assert.ok(draft.startsWith('【手动前置说明】\n'))
+    assert.ok(draft.endsWith('\n【手动尾部备注】'))
+
+    // Set final baseBranch and click Confirm & Send
+    getBaseInput().props.onChange({ target: { value: '  feat/integration-v3  ' } })
+    await h.settle(15)
+    const confirmBtn = h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0]
+    confirmBtn.props.onClick()
+    await h.settle(35)
+
+    const cloneCalls = h.rpcCalls.filter(c => c.endpoint === 'cloneRepos')
+    assert.equal(cloneCalls.length, 1)
+    assert.deepEqual({
+      accountId: cloneCalls[0].payload.accountId,
+      organizationId: cloneCalls[0].payload.organizationId,
+      issueId: cloneCalls[0].payload.issueId,
+      worktreeBranch: cloneCalls[0].payload.worktreeBranch,
+      baseBranch: cloneCalls[0].payload.baseBranch,
+      mode: cloneCalls[0].payload.mode,
+    }, {
+      accountId: 'acc-1',
+      organizationId: 'org-1',
+      issueId: 'issue-int-a',
+      worktreeBranch: 'feat/EWUX-9001',
+      baseBranch: 'feat/integration-v3',
+      mode: 'direct',
+    })
+    assert.ok(typeof cloneCalls[0].payload.workflowId === 'string' && cloneCalls[0].payload.workflowId.length > 0)
+    // Verify saveWorkflowOrder ran BEFORE cloneRepos and persisted the exact edited prompt
+    const saveIdx = h.rpcCalls.findIndex(c => c.endpoint === 'saveWorkflowOrder')
+    const cloneIdx = h.rpcCalls.findIndex(c => c.endpoint === 'cloneRepos')
+    assert.ok(saveIdx >= 0 && saveIdx < cloneIdx, 'saveWorkflowOrder must run BEFORE cloneRepos')
+    const persistedOrder = await h.workflowBackend.store.loadWorkflowOrder(cloneCalls[0].payload.workflowId)
+    assert.ok(persistedOrder)
+    assert.equal(persistedOrder.status, '研发中')
+    assert.equal(persistedOrder.prompt.rendered, h.sessionEvents.find(e => e[0] === 'prompt')?.[1]?.content?.[0]?.text)
+    assert.deepEqual(h.openedWorkspaces, ['ws-1'])
+    const selectModelCall = h.sessionEvents.find(e => e[0] === 'selectModel')
+    assert.deepEqual(selectModelCall?.[1], { sessionId: 'sess-int', provider: 'deepseek', model: 'deepseek-reasoner' })
+    const sentPrompt = h.sessionEvents.find(e => e[0] === 'prompt')?.[1]?.content?.[0]?.text || ''
+    assert.ok(sentPrompt.startsWith('【手动前置说明】\n'))
+    assert.ok(sentPrompt.endsWith('\n【手动尾部备注】'))
+    assert.ok(sentPrompt.includes('- 基线分支：feat/integration-v3'))
+    assert.equal(sentPrompt.split(TASK_STATUS_TRANSITION_RULE).length - 1, 1)
+  }
+
+  // 3. Reusing an already-existing task branch/worktree succeeds cleanly through confirm-prompt
+  {
+    const h = await createWorkbenchHarness({
+      cloneResponder: payload => ({
+        ok: true,
+        value: {
+          empty: false,
+          baseDir: '/Users/tester/project',
+          results: [{
+            name: 'app-repo',
+            path: 'app-repo',
+            targetDir: '/Users/tester/project/worktrees/app-repo/feat-EWUX-9002',
+            status: 'exists',
+            branch: payload.worktreeBranch,
+            baseBranch: '',
+            worktree: true,
+            worktreeCreated: false,
+            worktreeReused: true,
+            error: '',
+          }],
+        },
+      }),
+    })
+    h.rerender()
+    await h.settle()
+    const continueBtn = h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'continue')[0]
+    continueBtn.props.onClick({ stopPropagation() {} })
+    await h.settle()
+
+    const baseInput = h.collect(n => n.type === 'input' && n.props?.['data-role'] === 'base-branch-input')[0]
+    baseInput.props.onChange({ target: { value: 'feat/ignored-when-reused' } })
+    await h.settle(15)
+    const confirmBtn = h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0]
+    confirmBtn.props.onClick()
+    await h.settle(35)
+
+    assert.equal(h.getCloneState().status, 'idle')
+    assert.deepEqual(h.openedWorkspaces, ['ws-1'])
+    assert.equal(h.sessionEvents.filter(e => e[0] === 'prompt').length, 1)
+  }
+
+  // 4. Failed cloneRepos (missing baseBranch repo error OR RPC bad-request invalid ref) stays in confirm-prompt,
+  //    displays error verbatim, preserves baseBranch/model/edited draft, and succeeds after user fixes baseBranch.
+  {
+    const missingErr = '找不到基础分支 feat/missing-integration。请确认该分支已存在于本地或已推送到远端仓库。'
+    const invalidErr = '基线分支名称无效：--bad-ref'
+    const h = await createWorkbenchHarness({
+      cloneResponder: (payload, attempt) => {
+        if (attempt === 1) {
+          return {
+            ok: true,
+            value: {
+              empty: false,
+              baseDir: '/Users/tester/project',
+              results: [{
+                name: 'app-repo',
+                path: 'app-repo',
+                targetDir: '/Users/tester/project/worktrees/app-repo/feat-EWUX-9001',
+                status: 'failed',
+                branch: payload.worktreeBranch,
+                baseBranch: payload.baseBranch,
+                worktree: true,
+                error: missingErr,
+              }],
+            },
+          }
+        }
+        if (attempt === 2) {
+          return { ok: false, error: { code: 'bad-request', message: invalidErr } }
+        }
+        return {
+          ok: true,
+          value: {
+            empty: false,
+            baseDir: '/Users/tester/project',
+            results: [{
+              name: 'app-repo',
+              path: 'app-repo',
+              targetDir: '/Users/tester/project/worktrees/app-repo/feat-EWUX-9001',
+              status: 'cloned',
+              branch: payload.worktreeBranch,
+              baseBranch: payload.baseBranch,
+              worktree: true,
+              worktreeCreated: true,
+              error: '',
+            }],
+          },
+        }
+      },
+    })
+    h.rerender()
+    await h.settle()
+
+    const startBtn = h.collect(n => n.type === 'button' && String(n.props?.className).includes('__taskActionBtn'))[0]
+    startBtn.props.onClick({ stopPropagation() {} })
+    await h.settle()
+
+    // Edit draft, pick model, enter missing baseBranch
+    const ta = h.collect(n => n.type === 'textarea')[0]
+    ta.props.onChange({ target: { value: `保留草稿标记\n${h.getCloneState().promptDraft}` } })
+    await h.settle(15)
+    const modelSelect = h.collect(n => n.type === 'select' && String(n.props?.className).includes('__modelSelect'))[0]
+    modelSelect.props.onChange({ target: { value: '["deepseek","deepseek-reasoner"]' } })
+    await h.settle(15)
+    const getBaseInput = () => h.collect(n => n.type === 'input' && n.props?.['data-role'] === 'base-branch-input')[0]
+    getBaseInput().props.onChange({ target: { value: 'feat/missing-integration' } })
+    await h.settle(15)
+
+    // Attempt 1: missing baseBranch -> stays in confirm-prompt with error & preserved state
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0].props.onClick()
+    await h.settle(30)
+    assert.equal(h.getCloneState().status, 'confirm-prompt')
+    assert.equal(h.getCloneState().submitting, false)
+    assert.equal(h.getCloneState().baseBranch, 'feat/missing-integration')
+    assert.ok(h.getCloneState().promptDraft.includes('保留草稿标记'))
+    assert.ok(h.collectTexts().includes(missingErr))
+    assert.deepEqual(h.openedWorkspaces, [])
+
+    // Attempt 2: invalid ref RPC error -> stays in confirm-prompt with verbatim RPC error & preserved state
+    getBaseInput().props.onChange({ target: { value: '--bad-ref' } })
+    await h.settle(15)
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0].props.onClick()
+    await h.settle(30)
+    assert.equal(h.getCloneState().status, 'confirm-prompt')
+    assert.equal(h.getCloneState().baseBranch, '--bad-ref')
+    assert.ok(h.getCloneState().promptDraft.includes('保留草稿标记'))
+    assert.ok(h.collectTexts().includes(invalidErr))
+    assert.deepEqual(h.openedWorkspaces, [])
+
+    // Attempt 3: fix baseBranch -> succeeds with preserved model and preserved edited draft!
+    getBaseInput().props.onChange({ target: { value: 'feat/valid-integration' } })
+    await h.settle(15)
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0].props.onClick()
+    await h.settle(35)
+    assert.equal(h.getCloneState().status, 'idle')
+    assert.deepEqual(h.openedWorkspaces, ['ws-1'])
+    const selectCall = h.sessionEvents.find(e => e[0] === 'selectModel')
+    assert.deepEqual(selectCall?.[1], { sessionId: 'sess-int', provider: 'deepseek', model: 'deepseek-reasoner' })
+    const finalPrompt = h.sessionEvents.find(e => e[0] === 'prompt')?.[1]?.content?.[0]?.text || ''
+    assert.ok(finalPrompt.includes('保留草稿标记'))
+    assert.ok(finalPrompt.includes('- 基线分支：feat/valid-integration'))
+  }
+
+  // 5. Empty repositories after confirm transitions to existing `empty` prompt state
+  {
+    const h = await createWorkbenchHarness({
+      cloneResponder: () => ({ ok: true, value: { empty: true, baseDir: '/Users/tester/project', results: [] } }),
+    })
+    h.rerender()
+    await h.settle()
+    h.collect(n => n.type === 'button' && String(n.props?.className).includes('__taskActionBtn'))[0].props.onClick({ stopPropagation() {} })
+    await h.settle()
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0].props.onClick()
+    await h.settle(30)
+    assert.equal(h.getCloneState().status, 'empty')
+    assert.ok(h.collectTexts().includes(zhDict.cloneNoRepos))
+    assert.deepEqual(h.openedWorkspaces, [])
+  }
+
+  // 6. Backward compatibility: confirmBeforeSend=false and autoPrompt.enabled=false call cloneRepos directly without baseBranch
+  {
+    const directSend = await createWorkbenchHarness({ autoPrompt: { enabled: true, confirmBeforeSend: false } })
+    directSend.rerender()
+    await directSend.settle()
+    directSend.collect(n => n.type === 'button' && String(n.props?.className).includes('__taskActionBtn'))[0].props.onClick({ stopPropagation() {} })
+    await directSend.settle(35)
+    const directClone = directSend.rpcCalls.find(c => c.endpoint === 'cloneRepos')
+    assert.deepEqual({
+      accountId: directClone?.payload?.accountId,
+      organizationId: directClone?.payload?.organizationId,
+      issueId: directClone?.payload?.issueId,
+      worktreeBranch: directClone?.payload?.worktreeBranch,
+      mode: directClone?.payload?.mode,
+    }, {
+      accountId: 'acc-1',
+      organizationId: 'org-1',
+      issueId: 'issue-int-a',
+      worktreeBranch: 'feat/EWUX-9001',
+      mode: 'direct',
+    })
+    assert.equal(directClone?.payload?.baseBranch, undefined)
+    assert.deepEqual(directSend.openedWorkspaces, ['ws-1'])
+    assert.equal(directSend.sessionEvents.filter(e => e[0] === 'prompt').length, 1)
+
+    const disabledAuto = await createWorkbenchHarness({ autoPrompt: { enabled: false, confirmBeforeSend: true } })
+    disabledAuto.rerender()
+    await disabledAuto.settle()
+    disabledAuto.collect(n => n.type === 'button' && String(n.props?.className).includes('__taskActionBtn'))[0].props.onClick({ stopPropagation() {} })
+    await disabledAuto.settle(35)
+    const disabledClone = disabledAuto.rpcCalls.find(c => c.endpoint === 'cloneRepos')
+    assert.deepEqual(disabledClone?.payload, {
+      accountId: 'acc-1',
+      organizationId: 'org-1',
+      issueId: 'issue-int-a',
+      worktreeBranch: 'feat/EWUX-9001',
+    })
+    assert.deepEqual(disabledAuto.openedWorkspaces, ['ws-1'])
+    assert.equal(disabledAuto.sessionEvents.filter(e => e[0] === 'prompt').length, 0)
+  }
+  } finally {
+    await Promise.all(workflowBackends.map(backend => backend.cleanup()))
+  }
+})
+
+function createLivePageHarness({
+  rpc,
+  autoPrompt = { enabled: true, confirmBeforeSend: true },
+  account = { id: 'acc-1', platform: 'codeup', username: 'tester' },
+  sessionRemote = null,
+  workspaces = null,
+  uiWorkspace = null,
+} = {}) {
+  let definition
+  const context = {
+    window: {
+      __ModuleLoader__: { load(value) { definition = value } },
+      innerHeight: 800,
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    console, AbortController, Intl, Date, URL, setTimeout, clearTimeout,
+  }
+  vm.runInNewContext(source, context)
+
+  const instances = new Map()
+  let currentInst = null
+  let pendingEffects = []
+  let latestTree = null
+  let scheduled = false
+  function scheduleRerender() {
+    if (scheduled) return
+    scheduled = true
+    queueMicrotask(() => { scheduled = false; rerender() })
+  }
+  function countHook() {
+    if (currentInst) currentInst.hookIdx += 1
+  }
+
+  const React = {
+    createElement(type, props, ...children) {
+      return { type, props: props || {}, children: children.flat() }
+    },
+    useState(initial) {
+      countHook()
+      const inst = currentInst
+      const idx = inst.stateIdx++
+      if (!(idx in inst.states)) inst.states[idx] = typeof initial === 'function' ? initial() : initial
+      const setState = (updater) => {
+        inst.pendingStateUpdates.push({ idx, updater })
+        scheduleRerender()
+      }
+      return [inst.states[idx], setState]
+    },
+    useRef(initial) {
+      countHook()
+      const inst = currentInst
+      const idx = inst.refIdx++
+      if (!(idx in inst.refs)) inst.refs[idx] = { current: initial }
+      return inst.refs[idx]
+    },
+    useCallback(fn) { countHook(); return fn },
+    useMemo(fn) { countHook(); return fn() },
+    useEffect(effect, deps) {
+      countHook()
+      const inst = currentInst
+      const idx = inst.effectIdx++
+      const prev = inst.effects[idx]
+      const changed = !prev || !deps || deps.some((d, i) => !Object.is(d, prev.deps[i]))
+      if (changed) pendingEffects.push({ inst, idx, effect, deps })
+    },
+    useSyncExternalStore(_sub, getSnapshot) { countHook(); return getSnapshot() },
+    useId() { countHook(); return 'test-id' },
+  }
+
+  const plugin = definition.factory((name) => {
+    if (name === 'react') return React
+    if (name === '@deepseek-ai/dsh-client-ui-primitives') return {}
+    throw new Error(`Unexpected require: ${name}`)
+  })
+
+  const registrations = []
+  const openedWorkspaces = []
+  const sentPrompts = []
+  const effectiveWorkspaces = workspaces || {
+    async create(input) { return { workspaceId: `ws-${openedWorkspaces.length + 1}`, path: input.path } },
+  }
+  const effectiveUiWorkspace = uiWorkspace || {
+    async openWorkspace(workspaceId) { openedWorkspaces.push(workspaceId) },
+    async openSession() {},
+  }
+  const effectiveSession = sessionRemote || {
+    async create() { return { ok: true, value: { sessionId: 'sess-live' } } },
+    async prompt(req) {
+      sentPrompts.push(req?.content?.[0]?.text || '')
+      return { ok: true, value: { accepted: true } }
+    },
+  }
+  const snap = {
+    status: 'ready',
+    writable: true,
+    value: {
+      accounts: [account],
+      selectedAccountId: account.id,
+      autoPrompt,
+    },
+  }
+
+  plugin.apply({
+    effect(setup) { return setup() },
+    locale: { register() { return () => {} }, bind() { return key => zhDict[key] ?? key } },
+    configForms: {
+      get: () => ({
+        getSnapshot: () => snap,
+        subscribe: () => () => {},
+        update: async () => {},
+      }),
+    },
+    remote: { credentials: {}, session: effectiveSession },
+    connection: { rpc },
+    workspaces: effectiveWorkspaces,
+    uiWorkspace: effectiveUiWorkspace,
+    layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }) }, selectPanel() {} },
+    slots: {
+      inject(_owner, setup) { return setup() },
+      register(options, component) { registrations.push({ options, component }); return () => {} },
+    },
+  })
+
+  const main = registrations.find(item => item.options.name === 'main')
+  const mainProps = {
+    t: key => zhDict[key] ?? key,
+    ...(typeof main.options.inject === 'function' ? main.options.inject() : {}),
+  }
+
+  function renderNode(node, keyPath, visited) {
+    if (node == null || typeof node === 'boolean' || typeof node === 'string' || typeof node === 'number') return node
+    if (Array.isArray(node)) {
+      return node.map((child, idx) => renderNode(child, `${keyPath}[${idx}]`, visited))
+    }
+    if (typeof node.type === 'function') {
+      const fnName = node.type.name || 'Anon'
+      const instKey = `${keyPath}/${fnName}:${node.props?.key ?? ''}`
+      visited.add(instKey)
+      let inst = instances.get(instKey)
+      if (!inst) {
+        inst = {
+          states: [], refs: [], effects: [], pendingStateUpdates: [],
+          stateIdx: 0, refIdx: 0, effectIdx: 0, hookIdx: 0, hookCount: null,
+        }
+        instances.set(instKey, inst)
+      }
+      inst.stateIdx = 0
+      inst.refIdx = 0
+      inst.effectIdx = 0
+      inst.hookIdx = 0
+      const prevInst = currentInst
+      currentInst = inst
+      let out
+      try {
+        out = node.type({ ...(node.props || {}), children: node.children })
+        if (inst.hookCount !== null && inst.hookCount !== inst.hookIdx) {
+          throw new Error(`React 18 hook count changed for ${fnName}: ${inst.hookCount} -> ${inst.hookIdx}`)
+        }
+        inst.hookCount = inst.hookIdx
+      } finally {
+        currentInst = prevInst
+      }
+      return renderNode(out, instKey, visited)
+    }
+    return {
+      ...node,
+      children: (node.children || []).map((child, idx) => renderNode(child, `${keyPath}/${String(node.type)}[${idx}]`, visited)),
+    }
+  }
+
+  function flushStateUpdates() {
+    for (const inst of instances.values()) {
+      const pending = inst.pendingStateUpdates.splice(0)
+      for (const { idx, updater } of pending) {
+        inst.states[idx] = typeof updater === 'function' ? updater(inst.states[idx]) : updater
+      }
+    }
+  }
+
+  function rerender() {
+    flushStateUpdates()
+    pendingEffects = []
+    const visited = new Set()
+    latestTree = renderNode(React.createElement(main.component, mainProps), 'root', visited)
+    for (const [key, inst] of instances.entries()) {
+      if (!visited.has(key)) {
+        for (const eff of inst.effects) {
+          eff?.cleanup?.()
+        }
+        instances.delete(key)
+      }
+    }
+    const effects = pendingEffects
+    pendingEffects = []
+    for (const item of effects) {
+      item.inst.effects[item.idx]?.cleanup?.()
+      item.inst.effects[item.idx] = { deps: item.deps }
+      const cleanup = item.effect()
+      item.inst.effects[item.idx].cleanup = typeof cleanup === 'function' ? cleanup : undefined
+    }
+  }
+
+  function collect(pred) {
+    const out = []
+    function walk(node) {
+      if (!node || typeof node !== 'object') return
+      if (Array.isArray(node)) { node.forEach(walk); return }
+      if (pred(node)) out.push(node)
+      if (node.props?.footer) walk(node.props.footer)
+      if (Array.isArray(node.children)) node.children.forEach(walk)
+    }
+    walk(latestTree)
+    return out
+  }
+
+  function collectTexts() {
+    const out = []
+    function walk(node) {
+      if (node == null || typeof node === 'boolean') return
+      if (typeof node === 'string' || typeof node === 'number') { out.push(String(node)); return }
+      if (Array.isArray(node)) { node.forEach(walk); return }
+      if (typeof node !== 'object') return
+      if (node.props?.footer) walk(node.props.footer)
+      if (Array.isArray(node.children)) node.children.forEach(walk)
+    }
+    walk(latestTree)
+    return out
+  }
+
+  return {
+    rerender,
+    collect,
+    collectTexts,
+    openedWorkspaces,
+    sentPrompts,
+    async settle(ms = 35) {
+      await new Promise(resolve => setTimeout(resolve, ms))
+      rerender()
+      await new Promise(resolve => setTimeout(resolve, 15))
+      rerender()
+    },
+  }
+}
+
+test('v3 fail-closed when prompt truth-source is unavailable: PromptSettingsModal and IssueWorkbench refuse static fallback', async () => {
+  const missingPath = path.join(os.tmpdir(), `nonexistent-prompt-templates-${Date.now()}.mjs`)
+  const wf = await createRealWorkflowBackend({ promptTemplatesPath: missingPath })
+  try {
+    const issue = makeIssue({ id: 'issue-fail-closed', title: '模板真源缺失测试', serialNumber: 'EWUX-FC1', statusStageId: '1' })
+    const rpcCalls = []
+    const rpc = {
+      async call(_channel, endpoint, payload) {
+        rpcCalls.push({ endpoint, payload })
+        if (endpoint === 'load') {
+          return { ok: true, value: issueData({ items: [issue], totalCount: 1, hasMore: false, truncated: false }) }
+        }
+        if (endpoint === 'detail') {
+          return { ok: true, value: { ...issue, description: '详情' } }
+        }
+        const wfRes = await wf.handle(endpoint, payload)
+        if (wfRes) return wfRes
+        throw new Error(`Unexpected RPC: ${endpoint}`)
+      },
+    }
+
+    // 1. PromptSettingsModal shows explicit error alert, disables reset, and never renders static fallback text
+    const hSettings = createLivePageHarness({ rpc })
+    hSettings.rerender()
+    await hSettings.settle()
+    const openBtn = hSettings.collect(n => n.type === 'button' && n.props?.['data-action'] === 'open-prompt-settings')[0]
+    assert.ok(openBtn)
+    openBtn.props.onClick()
+    await hSettings.settle(45)
+
+    assert.equal(hSettings.collect(n => n.props?.['data-role'] === 'prompt-source-error').length, 1)
+    assert.match(hSettings.collectTexts().join('\n'), /无法读取提示词模板真源|模板真源/)
+    const resetBtn = hSettings.collect(n => n.type === 'button' && n.props?.['data-action'] === 'reset-prompt-template')[0]
+    assert.equal(resetBtn.props.disabled, true)
+    const textarea = hSettings.collect(n => n.type === 'textarea')[0]
+    assert.equal(textarea.props.value, '')
+
+    // 2. Clicking Start in IssueWorkbench fails closed with error status and NEVER calls cloneRepos or saveWorkflowOrder
+    const hIssue = createLivePageHarness({ rpc })
+    hIssue.rerender()
+    await hIssue.settle()
+    const startBtn = hIssue.collect(n => n.type === 'button' && n.props?.['data-action'] === 'start')[0]
+    assert.ok(startBtn)
+    startBtn.props.onClick({ stopPropagation() {} })
+    await hIssue.settle(45)
+
+    assert.equal(rpcCalls.filter(c => c.endpoint === 'cloneRepos').length, 0)
+    assert.equal(rpcCalls.filter(c => c.endpoint === 'saveWorkflowOrder').length, 0)
+    assert.match(hIssue.collectTexts().join('\n'), /无法读取提示词模板真源|模板真源/)
+  } finally {
+    await wf.cleanup()
+  }
+})
+
+test('v3 workflow order persists atomically before cloneRepos with exact edited draft, single-writer ownership, and Chinese state transitions', async () => {
+  const wf = await createRealWorkflowBackend()
+  try {
+    const rpcTrace = []
+    let cloneShouldFail = true
+    const issue = makeIssue({ id: 'issue-order-1', title: '派工单落盘校验', serialNumber: 'EWUX-ORD1', statusStageId: '1' })
+    const rpc = {
+      async call(_channel, endpoint, payload) {
+        rpcTrace.push(endpoint)
+        if (endpoint === 'load') {
+          return { ok: true, value: issueData({ items: [issue], totalCount: 1, hasMore: false, truncated: false }) }
+        }
+        if (endpoint === 'detail') {
+          return { ok: true, value: { ...issue, description: '验证派工单与草稿一致' } }
+        }
+        if (endpoint === 'cloneRepos') {
+          if (cloneShouldFail) {
+            return {
+              ok: true,
+              value: {
+                empty: false,
+                baseDir: wf.tmpDir,
+                results: [{
+                  name: 'app-repo',
+                  path: 'app-repo',
+                  targetDir: path.join(wf.tmpDir, 'worktrees', 'app-repo', 'feat-EWUX-ORD1'),
+                  status: 'failed',
+                  error: 'git fetch origin 失败：网络不可达',
+                }],
+              },
+            }
+          }
+          return {
+            ok: true,
+            value: {
+              empty: false,
+              baseDir: wf.tmpDir,
+              results: [{
+                name: 'app-repo',
+                path: 'app-repo',
+                targetDir: path.join(wf.tmpDir, 'worktrees', 'app-repo', 'feat-EWUX-ORD1'),
+                status: 'cloned',
+                branch: payload.worktreeBranch,
+                baseBranch: 'origin/master',
+                worktree: true,
+                worktreeCreated: true,
+                error: '',
+              }],
+            },
+          }
+        }
+        const wfRes = await wf.handle(endpoint, payload)
+        if (wfRes) return wfRes
+        throw new Error(`Unexpected RPC: ${endpoint}`)
+      },
+    }
+
+    const h = createLivePageHarness({ rpc })
+    h.rerender()
+    await h.settle()
+
+    // Open confirm-prompt and edit draft
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'start')[0].props.onClick({ stopPropagation() {} })
+    await h.settle()
+    const ta = h.collect(n => n.type === 'textarea')[0]
+    const finalEditedDraft = `${ta.props.value}\n\n【人工补充指令】只改认证模块，不碰其他目录。`
+    ta.props.onChange({ target: { value: finalEditedDraft } })
+    await h.settle(20)
+
+    // Attempt 1: cloneRepos fails -> order written BEFORE cloneRepos, then persisted as 已阻塞, draft preserved
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0].props.onClick()
+    await h.settle(45)
+
+    const firstSaveIdx = rpcTrace.indexOf('saveWorkflowOrder')
+    const firstCloneIdx = rpcTrace.indexOf('cloneRepos')
+    assert.ok(firstSaveIdx >= 0 && firstCloneIdx > firstSaveIdx, 'saveWorkflowOrder must run before cloneRepos')
+
+    const orderFile = wf.store.orderPath('codeup-EWUX-ORD1')
+    const blockedDisk = JSON.parse(await readFile(orderFile, 'utf8'))
+    assert.equal(blockedDisk.status, '已阻塞')
+    assert.equal(blockedDisk.mode, 'direct')
+    assert.equal(blockedDisk.baseBranch, 'origin/master')
+    assert.equal(blockedDisk.ownership.maintainer, 'dev-side')
+    assert.equal(blockedDisk.ownership.singleWriter, true)
+    assert.equal(blockedDisk.prompt.rendered, finalEditedDraft)
+    assert.equal(h.collect(n => n.type === 'textarea')[0].props.value, finalEditedDraft)
+
+    // Attempt 2: cloneRepos succeeds -> order transitions 已阻塞 -> 待派发 -> 研发中 and sent prompt matches disk rendered verbatim
+    cloneShouldFail = false
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0].props.onClick()
+    await h.settle(50)
+
+    const activeDisk = JSON.parse(await readFile(orderFile, 'utf8'))
+    assert.equal(activeDisk.status, '研发中')
+    assert.equal(activeDisk.prompt.rendered, finalEditedDraft)
+    assert.equal(h.sentPrompts[0], finalEditedDraft)
+    assert.equal(activeDisk.workspace.branch, 'feat/EWUX-ORD1')
+    assert.ok(activeDisk.workspace.path.includes('feat-EWUX-ORD1'))
+    assert.deepEqual(activeDisk.statusHistory.map(item => item.to), ['待派发', '已阻塞', '待派发', '研发中'])
+  } finally {
+    await wf.cleanup()
+  }
+})
+
+test('v3 integration mode enforces triage + frontier gates and persists coordination record & internal merge authorization before cloneRepos', async () => {
+  const wf = await createRealWorkflowBackend()
+  try {
+    const clonePayloads = []
+    const issue = makeIssue({ id: 'issue-int-s2', title: '[Slice2] 订单结算状态机', serialNumber: 'EWUX-S2', statusStageId: '1' })
+    const rpc = {
+      async call(_channel, endpoint, payload) {
+        if (endpoint === 'load') {
+          return { ok: true, value: issueData({ items: [issue], totalCount: 1, hasMore: false, truncated: false }) }
+        }
+        if (endpoint === 'detail') {
+          return { ok: true, value: { ...issue, description: '多 Slice 集成测试' } }
+        }
+        if (endpoint === 'cloneRepos') {
+          clonePayloads.push(payload)
+          return {
+            ok: true,
+            value: {
+              empty: false,
+              baseDir: wf.tmpDir,
+              results: [{
+                name: 'order-service',
+                path: 'order-service',
+                targetDir: path.join(wf.tmpDir, 'worktrees', 'order-service', 'feat-EWUX-S2'),
+                status: 'cloned',
+                branch: payload.worktreeBranch,
+                baseBranch: payload.baseBranch,
+                worktree: true,
+                worktreeCreated: true,
+                error: '',
+              }],
+            },
+          }
+        }
+        const wfRes = await wf.handle(endpoint, payload)
+        if (wfRes) return wfRes
+        throw new Error(`Unexpected RPC: ${endpoint}`)
+      },
+    }
+
+    await wf.store.saveIntegrationCoordination({
+      featureSlug: 'order-v3',
+      integrationBranch: 'feat/order-v3-integration',
+      slices: [
+        { sliceId: 's1', branch: 'feat/order-v3-s1', triageRole: 'ready-for-agent', blockedBy: [] },
+        { sliceId: 's2', branch: 'feat/EWUX-S2', triageRole: 'ready-for-agent', blockedBy: ['s1'] },
+        { sliceId: 's3', branch: 'feat/order-v3-s3', triageRole: 'ready-for-agent', blockedBy: ['s2'] },
+      ],
+    })
+    const h = createLivePageHarness({ rpc })
+    h.rerender()
+    await h.settle()
+
+    // Open confirm-prompt modal and switch to integration mode
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'start')[0].props.onClick({ stopPropagation() {} })
+    await h.settle()
+
+    const modeSelect = h.collect(n => n.type === 'select' && String(n.props?.className).includes('__workflowModeSelect'))[0]
+    assert.ok(modeSelect)
+    modeSelect.props.onChange({ target: { value: 'integration' } })
+    await h.settle(40)
+    const integrationPrompt = h.collect(n => n.type === 'textarea')[0]?.props.value || ''
+    assert.match(integrationPrompt, /施工模式：integration/)
+    assert.match(integrationPrompt, /integration 分支：feat\/ewux-s2-integration/)
+    assert.match(integrationPrompt, /EXP_DOC_POLICY_GATE|隔离铁律/)
+
+    // Configure slug, integration branch, sliceId
+    h.collect(n => n.props?.['data-role'] === 'integration-slug-input')[0].props.onChange({ target: { value: 'order-v3' } })
+    await h.settle(15)
+    h.collect(n => n.props?.['data-role'] === 'integration-branch-input')[0].props.onChange({ target: { value: 'feat/order-v3-integration' } })
+    await h.settle(15)
+    h.collect(n => n.props?.['data-role'] === 'integration-slice-input')[0].props.onChange({ target: { value: 's2' } })
+    await h.settle(15)
+
+    // Gate 1: needs-triage blocks dispatch with 0 cloneRepos calls
+    h.collect(n => n.type === 'select' && String(n.props?.className).includes('__integrationTriageSelect'))[0]
+      .props.onChange({ target: { value: 'needs-triage' } })
+    await h.settle(15)
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0].props.onClick()
+    await h.settle(25)
+    assert.equal(clonePayloads.length, 0)
+    assert.match(h.collectTexts().join('\n'), /ready-for-agent/)
+
+    // Gate 2: ready-for-agent but blocked by unmerged s1 (not in frontier) -> blocked with 0 cloneRepos calls
+    h.collect(n => n.type === 'select' && String(n.props?.className).includes('__integrationTriageSelect'))[0]
+      .props.onChange({ target: { value: 'ready-for-agent' } })
+    await h.settle(15)
+    h.collect(n => n.props?.['data-role'] === 'integration-blockedby-input')[0]
+      .props.onChange({ target: { value: 's1' } })
+    await h.settle(15)
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0].props.onClick()
+    await h.settle(25)
+    assert.equal(clonePayloads.length, 0)
+    assert.match(h.collectTexts().join('\n'), /frontier|未合入的前置阻塞切片/)
+
+    // Gate 3: only an explicit server-side merger operation may mark s1 merged.
+    const mergedInput = h.collect(n => n.props?.['data-role'] === 'integration-merged-input')[0]
+    assert.equal(mergedInput.props.readOnly, true)
+    assert.equal(mergedInput.props.onChange, undefined)
+    await wf.store.saveIntegrationCoordination({
+      featureSlug: 'order-v3',
+      slices: [{ sliceId: 's1', mergedToIntegration: true }],
+    }, { allowMergeStateMutation: true })
+    h.collect(n => n.type === 'select' && String(n.props?.className).includes('__workflowModeSelect'))[0]
+      .props.onChange({ target: { value: 'direct' } })
+    await h.settle(30)
+    h.collect(n => n.type === 'select' && String(n.props?.className).includes('__workflowModeSelect'))[0]
+      .props.onChange({ target: { value: 'integration' } })
+    await h.settle(45)
+    assert.equal(h.collect(n => n.props?.['data-role'] === 'integration-merged-input')[0].props.value, 's1')
+    assert.equal(h.collect(n => n.props?.['data-role'] === 'integration-frontier-input')[0].props.value, 's2')
+    assert.equal(h.collect(n => n.props?.['data-role'] === 'integration-circuit-breaker-input')[0].props.value, '未触发')
+    h.collect(n => n.props?.['data-role'] === 'integration-merge-auth-checkbox')[0]
+      .props.onChange({ target: { checked: true } })
+    await h.settle(15)
+    h.collect(n => n.props?.['data-role'] === 'integration-merge-scope-input')[0]
+      .props.onChange({ target: { value: 'order-v3 内部 slice 合入授权' } })
+    await h.settle(15)
+
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0].props.onClick()
+    await h.settle(50)
+
+    assert.equal(clonePayloads.length, 1)
+    assert.equal(clonePayloads[0].mode, 'integration')
+    assert.equal(clonePayloads[0].baseBranch, 'feat/order-v3-integration')
+    assert.equal(clonePayloads[0].integration.featureSlug, 'order-v3')
+    assert.equal(clonePayloads[0].integration.sliceId, 's2')
+    assert.equal(clonePayloads[0].integration.internalMergeAuthorization.authorized, true)
+
+    const coordDisk = JSON.parse(await readFile(wf.store.coordinationPath('order-v3'), 'utf8'))
+    assert.equal(coordDisk.featureSlug, 'order-v3')
+    assert.equal(coordDisk.integrationBranch, 'feat/order-v3-integration')
+    assert.equal(coordDisk.internalMergeAuthorization.authorized, true)
+    assert.equal(coordDisk.internalMergeAuthorization.scope, 'order-v3 内部 slice 合入授权')
+    assert.match(coordDisk.internalMergeAuthorization.note, /dashboard 不执行内部 merge/)
+    assert.deepEqual(coordDisk.frontier, ['s2'])
+    assert.deepEqual(coordDisk.slices.map(slice => slice.sliceId), ['s1', 's2', 's3'])
+    assert.equal(coordDisk.slices[0].mergedToIntegration, true)
+    assert.equal(coordDisk.slices[2].branch, 'feat/order-v3-s3')
+    assert.equal(clonePayloads[0].integration.slices.some(slice => slice.mergedToIntegration !== undefined), false)
+
+    const orderDisk = JSON.parse(await readFile(wf.store.orderPath('codeup-EWUX-S2'), 'utf8'))
+    assert.equal(orderDisk.mode, 'integration')
+    assert.equal(orderDisk.baseBranch, 'feat/order-v3-integration')
+    assert.equal(orderDisk.status, '研发中')
+  } finally {
+    await wf.cleanup()
+  }
+})
+
+test('v3 PR confirm-first distinguishes review vs modify modes, and ReviewHandoffModal generates isolated handoff and validates dual-Bot HEAD reports', async () => {
+  const wf = await createRealWorkflowBackend({ reviewHead: '1122334455667788' })
+  try {
+    // Part A: PullRequestWorkbench confirm-first review vs modify
+    {
+      const prClonePayloads = []
+      const prTrace = []
+      const samplePr = {
+        id: 'org-1/pay-service#77',
+        number: 77,
+        serialNumber: '#77',
+        organizationId: 'org-1',
+        repositoryId: 'repo-pay',
+        repositoryName: 'pay-service',
+        title: '重构支付回调签名校验',
+        description: '请复核签名验证逻辑',
+        formatType: 'MARKDOWN',
+        state: 'open',
+        rawState: 'opened',
+        draft: false,
+        sourceBranch: 'feat/pay-sign',
+        targetBranch: 'master',
+        author: { id: 'u1', name: 'alice' },
+        reviewers: [],
+        assignees: [],
+        labels: [],
+        hasConflict: false,
+        webUrl: 'https://codeup.aliyun.com/org-1/pay-service/change/77',
+        gmtCreate: '2026-12-01T00:00:00.000Z',
+        gmtModified: '2026-12-07T00:00:00.000Z',
+        mergedAt: null,
+      }
+      const rpc = {
+        async call(_channel, endpoint, payload) {
+          prTrace.push(endpoint)
+          if (endpoint === 'load') {
+            return { ok: true, value: issueData({ items: [], totalCount: 0, hasMore: false, truncated: false }) }
+          }
+          if (endpoint === 'listPrs') {
+            return {
+              ok: true,
+              value: {
+                organizations: [{ id: 'org-1', name: 'Org 1' }],
+                selectedOrganizationId: 'org-1',
+                repositories: [{ id: 'repo-pay', name: 'pay-service' }],
+                selectedRepositoryId: 'all',
+                states: ['all', 'open', 'merged', 'closed'],
+                selectedState: 'open',
+                items: [samplePr],
+                totalCount: 1,
+                hasMore: false,
+                truncated: false,
+              },
+            }
+          }
+          if (endpoint === 'prDetail') {
+            return { ok: true, value: samplePr }
+          }
+          if (endpoint === 'cloneRepo') {
+            prClonePayloads.push(payload)
+            return {
+              ok: true,
+              value: {
+                empty: false,
+                baseDir: wf.tmpDir,
+                results: [{
+                  name: 'pay-service',
+                  path: 'pay-service',
+                  targetDir: path.join(wf.tmpDir, 'worktrees', 'pay-service', 'feat-pay-sign'),
+                  status: 'cloned',
+                  branch: 'feat/pay-sign',
+                  worktree: true,
+                  error: '',
+                }],
+              },
+            }
+          }
+          const wfRes = await wf.handle(endpoint, payload)
+          if (wfRes) return wfRes
+          throw new Error(`Unexpected RPC: ${endpoint}`)
+        },
+      }
+
+      const h = createLivePageHarness({ rpc })
+      h.rerender()
+      await h.settle()
+
+      // Switch to PR view
+      const viewSelect = h.collect(n => n.type === 'select' && String(n.props?.className).includes('__viewModeSelect'))[0]
+      assert.ok(viewSelect)
+      viewSelect.props.onChange({ target: { value: 'prs' } })
+      await h.settle(45)
+
+      // Click Handle on open PR -> opens confirm-first modal with default prActionMode='review'
+      h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'handle')[0].props.onClick({ stopPropagation() {} })
+      await h.settle(45)
+      assert.equal(prClonePayloads.length, 0)
+
+      const prModeSelect = h.collect(n => n.type === 'select' && String(n.props?.className).includes('__prActionModeSelect'))[0]
+      assert.equal(prModeSelect.props.value, 'review')
+      const defaultReviewPrompt = h.collect(n => n.type === 'textarea')[0]?.props.value || ''
+      assert.match(defaultReviewPrompt, /PR 模式：纯评审/)
+      assert.match(defaultReviewPrompt, /git status --porcelain 必须一致/)
+
+      // Switch to 'modify' mode (isolated worktree, never direct main repo edit)
+      h.collect(n => n.type === 'select' && String(n.props?.className).includes('__prActionModeSelect'))[0]
+        .props.onChange({ target: { value: 'modify' } })
+      await h.settle(45)
+      const modifyPrompt = h.collect(n => n.type === 'textarea')[0]?.props.value || ''
+      assert.match(modifyPrompt, /PR 模式：需要修改代码/)
+      assert.match(modifyPrompt, /独立 worktree/)
+      assert.equal(prClonePayloads.length, 0)
+
+      // Switching back and forth must rebuild the draft from the rendered snapshot, not a stale updater.
+      h.collect(n => n.type === 'select' && String(n.props?.className).includes('__prActionModeSelect'))[0]
+        .props.onChange({ target: { value: 'review' } })
+      await h.settle(45)
+      const reviewPromptAgain = h.collect(n => n.type === 'textarea')[0]?.props.value || ''
+      assert.match(reviewPromptAgain, /PR 模式：纯评审/)
+      assert.doesNotMatch(reviewPromptAgain, /PR 模式：需要修改代码/)
+      h.collect(n => n.type === 'select' && String(n.props?.className).includes('__prActionModeSelect'))[0]
+        .props.onChange({ target: { value: 'modify' } })
+      await h.settle(45)
+      assert.match(h.collect(n => n.type === 'textarea')[0]?.props.value || '', /PR 模式：需要修改代码/)
+      assert.equal(prClonePayloads.length, 0)
+
+      h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0].props.onClick()
+      await h.settle(50)
+
+      assert.ok(prTrace.indexOf('saveWorkflowOrder') < prTrace.indexOf('cloneRepo'))
+      assert.equal(prClonePayloads.length, 1)
+      assert.equal(prClonePayloads[0].prActionMode, 'modify')
+      assert.ok(prClonePayloads[0].workflowId)
+
+      const prOrderDisk = JSON.parse(await readFile(wf.store.orderPath(prClonePayloads[0].workflowId), 'utf8'))
+      assert.equal(prOrderDisk.mode, 'pr-modify')
+      assert.equal(prOrderDisk.status, '研发中')
+    }
+
+    // Part B: ReviewHandoffModal from IssueDetailPane -> generate isolated handoff -> reject wrong HEAD -> accept valid HEAD
+    {
+      await wf.store.saveWorkflowOrder({
+        workflowId: 'codeup-EWUX-RV1',
+        mode: 'direct',
+        status: '研发中',
+        baseBranch: 'origin/master',
+        target: {
+          kind: 'issue',
+          platform: 'codeup',
+          id: 'issue-rv-1',
+          serialNumber: 'EWUX-RV1',
+          title: '独立评审测试任务',
+          url: 'https://devops.aliyun.com/projex/project/p1/task/issue-rv-1',
+        },
+        workspace: { path: path.join(wf.tmpDir, 'worktrees', 'app-repo', 'feat-EWUX-RV1'), branch: 'feat/EWUX-RV1' },
+        prompt: { kind: 'task-start', rendered: 'rendered kickoff', sourcePath: 'prompt-templates.mjs' },
+      })
+
+      const issue = makeIssue({ id: 'issue-rv-1', title: '独立评审测试任务', serialNumber: 'EWUX-RV1', statusStageId: '2' })
+      const rpc = {
+        async call(_channel, endpoint, payload) {
+          if (endpoint === 'load') {
+            return { ok: true, value: issueData({ items: [issue], totalCount: 1, hasMore: false, truncated: false }) }
+          }
+          if (endpoint === 'detail') {
+            return { ok: true, value: { ...issue, description: '待评审任务描述' } }
+          }
+          const wfRes = await wf.handle(endpoint, payload)
+          if (wfRes) return wfRes
+          throw new Error(`Unexpected RPC: ${endpoint}`)
+        },
+      }
+
+      const h = createLivePageHarness({ rpc })
+      h.rerender()
+      await h.settle()
+
+      // Select issue so IssueDetailPane renders, then click 质量评审交接
+      const listItem = h.collect(n => n.props?.role === 'button' && String(n.props?.className).includes('__issueItem'))[0]
+      listItem.props.onClick()
+      await h.settle()
+
+      const handoffBtn = h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'review-handoff')[0]
+      assert.ok(handoffBtn)
+      handoffBtn.props.onClick()
+      await h.settle(45)
+
+      // Anti-self-review notice must be visible
+      assert.equal(h.collect(n => n.props?.['data-role'] === 'review-isolation-notice').length, 1)
+
+      // Fill Spec & self-reported verification and generate handoff packet
+      h.collect(n => n.props?.['data-role'] === 'review-spec-input')[0].props.onChange({ target: { value: 'docs/SPEC.md' } })
+      h.collect(n => n.props?.['data-role'] === 'review-verification-input')[0].props.onChange({ target: { value: 'npm run check 通过（2.1s）' } })
+      await h.settle(20)
+      h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'generate-review-handoff')[0].props.onClick()
+      await h.settle(45)
+
+      const orderAfterGen = JSON.parse(await readFile(wf.store.orderPath('codeup-EWUX-RV1'), 'utf8'))
+      assert.equal(orderAfterGen.status, '待质量评审')
+
+      const promptBox = h.collect(n => n.props?.['data-role'] === 'review-fixed-prompt')[0]
+      assert.ok(promptBox)
+      const promptOut = promptBox.props.value
+      assert.match(promptOut, /git diff/)
+      assert.match(promptOut, /git status --porcelain/)
+      assert.match(promptOut, /待复核声明/)
+      assert.match(promptOut, /pass.*pass_with_risks.*needs_changes.*blocked/s)
+      assert.match(promptOut, /共享数据库或外部系统/)
+
+      // Verify mismatched HEAD report is rejected
+      h.collect(n => n.props?.['data-role'] === 'review-report-input')[0].props.onChange({
+        target: {
+          value: [
+            '结论：pass',
+            '评审分支：feat/EWUX-RV1',
+            '评审时 HEAD：deadbeef00000000',
+            'git status 前后：一致（无新增改动）',
+            '是否触发熔断：否',
+            '交付建议：允许合入 test',
+          ].join('\n'),
+        },
+      })
+      await h.settle(20)
+      h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'verify-review-report')[0].props.onClick()
+      await h.settle(40)
+      assert.match(h.collectTexts().join('\n'), /HEAD|不一致|作废/)
+
+      // Verify valid matching-HEAD pass report transitions order to 待确认
+      h.collect(n => n.props?.['data-role'] === 'review-report-input')[0].props.onChange({
+        target: {
+          value: [
+            '结论：pass',
+            '评审分支：feat/EWUX-RV1',
+            '评审时 HEAD：1122334455667788',
+            'git status 前后：一致（无新增改动）',
+            '是否触发熔断：否',
+            '交付建议：允许合入 test',
+          ].join('\n'),
+        },
+      })
+      await h.settle(20)
+      h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'verify-review-report')[0].props.onClick()
+      await h.settle(40)
+
+      const orderAfterPass = JSON.parse(await readFile(wf.store.orderPath('codeup-EWUX-RV1'), 'utf8'))
+      assert.equal(orderAfterPass.status, '待确认')
+      const verifyText = h.collect(n => n.props?.['data-role'] === 'review-verify-result')[0]?.children?.[0] || ''
+      assert.match(verifyText, /分支：feat\/EWUX-RV1/)
+      assert.match(verifyText, /HEAD：1122334455667788/)
+      assert.doesNotMatch(verifyText, /分支：—|HEAD：—/)
+
+      h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'close')[0]?.props.onClick()
+      const closeButtons = h.collect(n => n.type === 'button' && n.children?.includes(zhDict.close))
+      closeButtons.at(-1)?.props.onClick()
+      await h.settle(20)
+      handoffBtn.props.onClick()
+      await h.settle(45)
+      assert.equal(h.collect(n => n.props?.['data-role'] === 'review-isolation-notice').length, 1)
+      assert.equal(h.collect(n => n.props?.['data-role'] === 'review-order-summary').length, 1)
+      assert.equal(h.collect(n => n.props?.['data-role'] === 'review-verify-section').length, 1)
+    }
+  } finally {
+    await wf.cleanup()
+  }
+})
+
+
+test('empty autoPrompt settings keep first-use confirmation and cancellation free of workflow writes', async () => {
+  const wf = await createRealWorkflowBackend()
+  try {
+    const issue = makeIssue({ id: 'issue-first-use', title: '首次安全确认', serialNumber: 'EWUX-FIRST', statusStageId: '1' })
+    const rpcCalls = []
+    const rpc = {
+      async call(_channel, endpoint, payload) {
+        rpcCalls.push(endpoint)
+        if (endpoint === 'load') {
+          return { ok: true, value: issueData({ items: [issue], totalCount: 1, hasMore: false, truncated: false }) }
+        }
+        if (endpoint === 'detail') return { ok: true, value: { ...issue, description: '首次使用' } }
+        const response = await wf.handle(endpoint, payload)
+        if (response) return response
+        throw new Error(`Unexpected RPC: ${endpoint}`)
+      },
+    }
+    const h = createLivePageHarness({ rpc, autoPrompt: {} })
+    h.rerender()
+    await h.settle()
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'start')[0]
+      .props.onClick({ stopPropagation() {} })
+    await h.settle(45)
+    assert.equal(h.collect(n => n.props?.['data-role'] === 'base-branch-picker').length, 1)
+    assert.equal(rpcCalls.filter(endpoint => endpoint === 'cloneRepos').length, 0)
+    const cancel = h.collect(n => n.type === 'button' && n.children?.includes(zhDict.cancel))[0]
+    cancel.props.onClick()
+    await h.settle(20)
+    assert.equal(h.collect(n => n.props?.['data-role'] === 'base-branch-picker').length, 0)
+    await assert.rejects(() => readFile(wf.store.coordinationPath('ewux-first'), 'utf8'), error => error.code === 'ENOENT')
+  } finally {
+    await wf.cleanup()
+  }
+})
+
+test('A: integration form payload contains only the edited slice and never clears prerequisite dependencies', async () => {
+  const wf = await createRealWorkflowBackend()
+  try {
+    const clonePayloads = []
+    const issue = makeIssue({ id: 'issue-a-form', serialNumber: 'EWUX-AF', title: '[Slice1] 依赖图保持', statusStageId: '1' })
+    const rpc = {
+      async call(_channel, endpoint, payload) {
+        if (endpoint === 'load') {
+          return { ok: true, value: issueData({ items: [issue], totalCount: 1, hasMore: false, truncated: false }) }
+        }
+        if (endpoint === 'detail') {
+          return { ok: true, value: { ...issue, description: '表单依赖图测试' } }
+        }
+        if (endpoint === 'cloneRepos') {
+          clonePayloads.push(payload)
+          return { ok: true, value: {
+            empty: false, baseDir: wf.tmpDir,
+            results: [{ name: 'app', path: 'app', targetDir: path.join(wf.tmpDir, 'w', 's1'), status: 'cloned', branch: payload.worktreeBranch, baseBranch: payload.baseBranch }],
+          } }
+        }
+        const wfRes = await wf.handle(endpoint, payload)
+        if (wfRes) return wfRes
+        throw new Error(`Unexpected RPC: ${endpoint}`)
+      },
+    }
+    await wf.store.saveIntegrationCoordination({
+      featureSlug: 'chain-v3',
+      integrationBranch: 'feat/chain-v3',
+      slices: [
+        { sliceId: 's0', branch: 'feat/chain-v3-s0', triageRole: 'ready-for-agent', blockedBy: [] },
+        { sliceId: 's1', branch: 'feat/chain-v3-s1', triageRole: 'ready-for-agent', blockedBy: ['s0'] },
+        { sliceId: 's2', branch: 'feat/chain-v3-s2', triageRole: 'ready-for-agent', blockedBy: ['s1'] },
+      ],
+    })
+    await wf.store.saveIntegrationCoordination({
+      featureSlug: 'chain-v3', slices: [{ sliceId: 's0', mergedToIntegration: true }],
+    }, { allowMergeStateMutation: true })
+
+    const h = createLivePageHarness({ rpc })
+    h.rerender()
+    await h.settle()
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'start')[0].props.onClick({ stopPropagation() {} })
+    await h.settle()
+    h.collect(n => n.type === 'select' && String(n.props?.className).includes('__workflowModeSelect'))[0]
+      .props.onChange({ target: { value: 'integration' } })
+    await h.settle(30)
+    h.collect(n => n.props?.['data-role'] === 'integration-slug-input')[0].props.onChange({ target: { value: 'chain-v3' } })
+    await h.settle(10)
+    h.collect(n => n.props?.['data-role'] === 'integration-branch-input')[0].props.onChange({ target: { value: 'feat/chain-v3' } })
+    await h.settle(10)
+    h.collect(n => n.props?.['data-role'] === 'integration-slice-input')[0].props.onChange({ target: { value: 's1' } })
+    await h.settle(10)
+    h.collect(n => n.props?.['data-role'] === 'integration-blockedby-input')[0].props.onChange({ target: { value: 's0' } })
+    await h.settle(10)
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0].props.onClick()
+    await h.settle(50)
+
+    assert.equal(clonePayloads.length, 1)
+    assert.deepEqual([...clonePayloads[0].integration.slices.map(slice => slice.sliceId)], ['s1'])
+    assert.equal(clonePayloads[0].integration.slices.some(slice => slice.mergedToIntegration !== undefined), false)
+    const disk = JSON.parse(await readFile(wf.store.coordinationPath('chain-v3'), 'utf8'))
+    assert.deepEqual(disk.slices.find(slice => slice.sliceId === 's1').blockedBy, ['s0'])
+    assert.deepEqual(disk.slices.find(slice => slice.sliceId === 's2').blockedBy, ['s1'])
+    assert.deepEqual(disk.frontier, ['s1'])
+  } finally {
+    await wf.cleanup()
+  }
+})
+
+test('B: integration mode prefills sliceId and Blocked by from the ticket description', async () => {
+  const wf = await createRealWorkflowBackend()
+  try {
+    const blocker = makeIssue({ id: 'issue-b-s1', serialNumber: 'EWUX-B1', title: '[Slice1] 前置切片', statusStageId: '1' })
+    const issue = makeIssue({ id: 'issue-b-s2', serialNumber: 'EWUX-B2', title: '[Slice2] 订单结算状态机', statusStageId: '1' })
+    const rpc = {
+      async call(_channel, endpoint, payload) {
+        if (endpoint === 'load') {
+          return { ok: true, value: issueData({ items: [issue, blocker], totalCount: 2, hasMore: false, truncated: false }) }
+        }
+        if (endpoint === 'detail') {
+          return {
+            ok: true,
+            value: {
+              ...issue,
+              description: [
+                '## What to build',
+                '',
+                '订单结算状态机切片。',
+                '',
+                '## Blocked by',
+                '',
+                '- EWUX-B1',
+                '- None - can start immediately',
+                '',
+                '## Acceptance criteria',
+                '',
+                '- [ ] 状态机可流转',
+              ].join('\n'),
+            },
+          }
+        }
+        const wfRes = await wf.handle(endpoint, payload)
+        if (wfRes) return wfRes
+        throw new Error(`Unexpected RPC: ${endpoint}`)
+      },
+    }
+    const h = createLivePageHarness({ rpc })
+    h.rerender()
+    await h.settle()
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'start')[0].props.onClick({ stopPropagation() {} })
+    await h.settle()
+    h.collect(n => n.type === 'select' && String(n.props?.className).includes('__workflowModeSelect'))[0]
+      .props.onChange({ target: { value: 'integration' } })
+    await h.settle(40)
+
+    // `[Slice2]` 标题推导 sliceId=s2；描述 `## Blocked by` 里的 EWUX-B1 经
+    // 工单列表映射为兄弟切片的 s1，而不是要求人工再填一遍。
+    assert.equal(h.collect(n => n.props?.['data-role'] === 'integration-slice-input')[0].props.value, 's2')
+    assert.equal(h.collect(n => n.props?.['data-role'] === 'integration-blockedby-input')[0].props.value, 's1')
+    const promptText = h.collect(n => n.type === 'textarea')[0]?.props.value || ''
+    assert.match(promptText, /Blocked by：s1/)
+  } finally {
+    await wf.cleanup()
+  }
+})
+
+test('D: terminal Yunxiao ticket reconciles order status when opening review handoff', async () => {
+  const wf = await createRealWorkflowBackend()
+  try {
+    const issue = makeIssue({
+      id: 'issue-term-1', serialNumber: 'EWUX-TERM1', title: '已自测任务', statusStageId: '3',
+      status: { id: '100011', name: '已自测', displayName: '已自测', nameEn: 'Self Tested' },
+    })
+    // 合法链路走到 待确认：待派发 → 研发中 → 待质量评审 → 待确认（pass 报告）
+    await wf.store.saveWorkflowOrder({
+      workflowId: 'codeup-EWUX-TERM1', platform: 'codeup', kind: 'task-start',
+      mode: 'direct', status: '待派发', baseBranch: 'origin/master',
+      target: { id: issue.id, serialNumber: issue.serialNumber, title: issue.title },
+    })
+    await wf.store.saveWorkflowOrder({ workflowId: 'codeup-EWUX-TERM1', status: '研发中' })
+    await wf.store.saveWorkflowOrder({ workflowId: 'codeup-EWUX-TERM1', status: '待质量评审' })
+    await wf.store.saveWorkflowOrder({
+      workflowId: 'codeup-EWUX-TERM1', status: '待确认',
+      review: { lastReport: { valid: true, conclusion: 'pass', reviewedHead: 'abcdef1' } },
+    })
+
+    const rpc = {
+      async call(_channel, endpoint, payload) {
+        if (endpoint === 'load') {
+          return { ok: true, value: issueData({ items: [issue], totalCount: 1, hasMore: false, truncated: false }) }
+        }
+        if (endpoint === 'detail') {
+          return { ok: true, value: { ...issue, description: '已自测描述' } }
+        }
+        const wfRes = await wf.handle(endpoint, payload)
+        if (wfRes) return wfRes
+        throw new Error(`Unexpected RPC: ${endpoint}`)
+      },
+    }
+    const h = createLivePageHarness({ rpc })
+    h.rerender()
+    await h.settle()
+    h.collect(n => n.props?.role === 'button' && String(n.props?.className).includes('__issueItem'))[0].props.onClick()
+    await h.settle()
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'review-handoff')[0].props.onClick()
+    await h.settle(45)
+
+    // 云效工单已到终态（已自测/阶段3）：派工单按合法流转自动收尾为已完成。
+    assert.match(
+      h.collect(n => n.props?.['data-role'] === 'review-order-status')[0]?.children?.[0] || '',
+      /已完成/,
+    )
+    const disk = JSON.parse(await readFile(wf.store.orderPath('codeup-EWUX-TERM1'), 'utf8'))
+    assert.equal(disk.status, '已完成')
+    assert.equal(disk.statusHistory.at(-1).to, '已完成')
+    assert.match(disk.statusHistory.at(-1).reason, /终态/)
+  } finally {
+    await wf.cleanup()
+  }
+})
+
+test('C: reuse preflight runs before any coordination/order write and leaves failed path byte-identical', async () => {
+  const wf = await createRealWorkflowBackend()
+  try {
+    const rpcTrace = []
+    const issue = makeIssue({ id: 'issue-c-task', serialNumber: 'EWUX-CTASK', title: '[Slice1] 先核对后落盘', statusStageId: '1' })
+    const rpc = {
+      async call(_channel, endpoint, payload) {
+        rpcTrace.push({ endpoint, payload: JSON.parse(JSON.stringify(payload || {})) })
+        if (endpoint === 'load') {
+          return { ok: true, value: issueData({ items: [issue], totalCount: 1, hasMore: false, truncated: false }) }
+        }
+        if (endpoint === 'detail') {
+          return { ok: true, value: { ...issue, description: '复用核对顺序测试' } }
+        }
+        if (endpoint === 'cloneRepos') {
+          return { ok: true, value: {
+            empty: false, baseDir: wf.tmpDir,
+            results: [{ name: 'app', path: 'app', targetDir: path.join(wf.tmpDir, 'w', 's1'), status: 'cloned', branch: payload.worktreeBranch, baseBranch: payload.baseBranch }],
+          } }
+        }
+        const wfRes = await wf.handle(endpoint, payload)
+        if (wfRes) return wfRes
+        throw new Error(`Unexpected RPC: ${endpoint}`)
+      },
+    }
+    await wf.store.saveIntegrationCoordination({
+      featureSlug: 'preflight-v3', integrationBranch: 'feat/preflight-v3',
+      slices: [
+        { sliceId: 's1', branch: 'feat/preflight-v3-s1', triageRole: 'ready-for-agent', blockedBy: [] },
+        { sliceId: 's2', branch: 'feat/preflight-v3-s2', triageRole: 'ready-for-agent', blockedBy: ['s1'] },
+      ],
+    })
+    const blocker = await wf.store.saveWorkflowOrder({
+      workflowId: 'codeup-BLOCKER',
+      target: { id: 'other-task', serialNumber: 'OTHER-1' },
+      mode: 'integration', baseBranch: 'feat/preflight-v3',
+      integration: { featureSlug: 'preflight-v3', integrationBranch: 'feat/preflight-v3', sliceId: 's2', sliceBranch: 'feat/preflight-v3-s2' },
+    })
+    const coordFile = wf.store.coordinationPath('preflight-v3')
+    const coordBefore = await readFile(coordFile)
+    const blockerBefore = await readFile(blocker.filePath)
+
+    const h = createLivePageHarness({ rpc })
+    h.rerender()
+    await h.settle()
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'start')[0].props.onClick({ stopPropagation() {} })
+    await h.settle()
+    h.collect(n => n.type === 'select' && String(n.props?.className).includes('__workflowModeSelect'))[0]
+      .props.onChange({ target: { value: 'integration' } })
+    await h.settle(30)
+    h.collect(n => n.props?.['data-role'] === 'integration-slug-input')[0].props.onChange({ target: { value: 'preflight-v3' } })
+    await h.settle(10)
+    h.collect(n => n.props?.['data-role'] === 'integration-branch-input')[0].props.onChange({ target: { value: 'feat/preflight-v3' } })
+    await h.settle(10)
+    h.collect(n => n.props?.['data-role'] === 'integration-slice-input')[0].props.onChange({ target: { value: 's1' } })
+    await h.settle(10)
+    rpcTrace.length = 0
+
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0].props.onClick()
+    await h.settle(50)
+
+    assert.equal(rpcTrace[0].endpoint, 'preflightTaskSubmission')
+    assert.equal(rpcTrace.some(call => call.endpoint === 'saveIntegrationCoordination'), false)
+    assert.equal(rpcTrace.some(call => call.endpoint === 'cloneRepos'), false)
+    assert.deepEqual(await readFile(coordFile), coordBefore)
+    assert.deepEqual(await readFile(blocker.filePath), blockerBefore)
+    const orderPath = wf.store.orderPath('codeup-EWUX-CTASK')
+    await assert.rejects(() => readFile(orderPath), error => error.code === 'ENOENT')
+
+    // 移除碰撞工单后同一界面重试：核对通过才落盘 coord/工单并准备环境。
+    rpcTrace.length = 0
+    await rm(blocker.filePath, { force: true })
+    h.collect(n => n.type === 'button' && n.props?.['data-action'] === 'confirm-send-prompt')[0].props.onClick()
+    await h.settle(50)
+    const endpoints = rpcTrace.map(call => call.endpoint)
+    assert.equal(endpoints[0], 'preflightTaskSubmission')
+    assert.ok(endpoints.indexOf('saveWorkflowOrder') < endpoints.indexOf('saveIntegrationCoordination'))
+    assert.ok(endpoints.indexOf('saveIntegrationCoordination') < endpoints.indexOf('cloneRepos'))
+    assert.equal(JSON.parse(await readFile(orderPath, 'utf8')).status, '研发中')
+    assert.deepEqual(JSON.parse(await readFile(coordFile, 'utf8')).slices.map(slice => slice.sliceId), ['s1', 's2'])
+  } finally {
+    await wf.cleanup()
+  }
 })

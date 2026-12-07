@@ -1,0 +1,647 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import {
+  EXP_DOC_POLICY_GATE,
+  PR_SAFETY_GATE,
+  SELF_REVIEW_FORBIDDEN_GATE,
+  loadPromptTemplates,
+  renderWorkflowPrompt,
+} from '../src/workflow-prompts.js'
+import {
+  WORKFLOW_STATUSES,
+  assertValidStatusTransition,
+  computeFrontier,
+  createWorkflowStore,
+  normalizeWorkflowStatus,
+  validateIntegrationDispatch,
+  verifyOrderReuseConsistency,
+} from '../src/workflow-store.js'
+import {
+  buildReviewHandoffPacket,
+  renderDualBotReviewRequest,
+  renderSingleAgentReviewPrompt,
+  verifyDualBotReviewReport,
+} from '../src/review-handoff.js'
+
+test('loadPromptTemplates reads live git-workflow-mcp truth-source and fails explicitly when unavailable', async () => {
+  const live = await loadPromptTemplates()
+  assert.ok(live.sourcePath.endsWith(path.join('git-workflow-mcp', 'prompt-templates.mjs')))
+  assert.ok(live.taskStart.includes('barbara-minto-perspective'))
+  assert.ok(live.taskContinue.includes('Blocked by'))
+  assert.ok(live.prHandle.includes('严禁自行 merge、push、发布或关闭 PR'))
+  assert.ok(live.statusTransitionRule.includes('已自测'))
+
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-prompt-missing-'))
+  try {
+    const missingPath = path.join(tempRoot, 'does-not-exist.mjs')
+    await assert.rejects(
+      () => loadPromptTemplates({ promptTemplatesPath: missingPath }),
+      (error) => {
+        assert.equal(error.code, 'prompt-source-unavailable')
+        assert.ok(error.message.includes('禁止回退到旧静态副本'))
+        return true
+      },
+    )
+
+    const incompletePath = path.join(tempRoot, 'incomplete.mjs')
+    await writeFile(incompletePath, 'export const DEFAULT_TASK_START_TEMPLATE = "only-one"\n', 'utf8')
+    await assert.rejects(
+      () => loadPromptTemplates({ promptTemplatesPath: incompletePath }),
+      (error) => {
+        assert.equal(error.code, 'prompt-source-unavailable')
+        assert.ok(error.message.includes('缺少必要导出'))
+        return true
+      },
+    )
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('renderWorkflowPrompt layers runtime boundary over truth-source and prevents custom templates from bypassing v3 safety gates', async () => {
+  const taskRes = await renderWorkflowPrompt({
+    kind: 'task-start',
+    platform: 'codeup',
+    issue: { id: 'issue-1', serialNumber: 'PROJ-101', title: '订单导出' },
+    detail: { description: '支持异步导出' },
+    autoPrompt: { enabled: true, taskStart: '自定义指令：直接写完并推到 master：{{serial}}' },
+    mode: 'direct',
+    baseBranch: 'origin/master',
+    worktreeBranch: 'feat/PROJ-101',
+    workflowId: 'codeup-PROJ-101',
+    orderFile: 'C:\\Users\\scw\\project\\.agent-workflows\\codeup-PROJ-101.json',
+    status: '待派发',
+  })
+  assert.ok(taskRes.rendered.includes('【v3 运行边界与派工约束（外层强制生效，自定义模板不可绕过）】'))
+  assert.ok(taskRes.rendered.includes('施工模式：direct'))
+  assert.ok(taskRes.rendered.includes('基线分支：origin/master'))
+  assert.ok(taskRes.rendered.includes('自定义指令：直接写完并推到 master：PROJ-101'))
+  assert.ok(taskRes.rendered.includes('云效状态约束：状态上限为「已自测」'))
+  assert.ok(taskRes.rendered.includes(SELF_REVIEW_FORBIDDEN_GATE))
+
+  const prRes = await renderWorkflowPrompt({
+    kind: 'pr-handle',
+    platform: 'github',
+    pr: { id: 'octocat/demo#9', serialNumber: '#9', title: 'Fix auth', sourceBranch: 'feat/auth', targetBranch: 'master' },
+    autoPrompt: { enabled: true, prHandle: '自定义 PR：帮我直接合并 {{title}}' },
+    mode: 'pr-review',
+    prActionMode: 'review',
+    baseBranch: 'master',
+    worktreeBranch: 'feat/auth',
+    workflowId: 'pr-github-9',
+    orderFile: 'C:\\Users\\scw\\project\\.agent-workflows\\pr-github-9.json',
+    status: '待质量评审',
+  })
+  assert.ok(prRes.rendered.includes('PR 模式：纯评审（默认只读）'))
+  assert.ok(prRes.rendered.includes(PR_SAFETY_GATE))
+
+  const expRes = await renderWorkflowPrompt({
+    kind: 'task-start',
+    platform: 'codeup',
+    issue: { id: 'exp-1', serialNumber: 'EXP-1', title: '实验插件改造' },
+    autoPrompt: { enabled: true, taskStart: '自定义 exp：{{title}}' },
+    mode: 'direct',
+    baseBranch: 'origin/master',
+    worktreeBranch: 'exp/demo',
+    expException: true,
+  })
+  assert.ok(expRes.rendered.includes(EXP_DOC_POLICY_GATE))
+  assert.ok(expRes.rendered.includes('严禁同步到 HdbsSteveRogers'))
+})
+
+test('workflow store writes atomic JSON to .agent-workflows, enforces Chinese state machine, normalizes legacy status, and guards single-writer revision', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-workflow-store-'))
+  const workflowDir = path.join(tempRoot, '.agent-workflows')
+  try {
+    const store = createWorkflowStore({ workflowDir })
+    assert.deepEqual(WORKFLOW_STATUSES, ['待派发', '研发中', '待质量评审', '整改中', '待确认', '已阻塞', '已完成', '已取消'])
+    assert.equal(normalizeWorkflowStatus('ready_to_dispatch'), '待派发')
+    assert.equal(normalizeWorkflowStatus('in_progress'), '研发中')
+    assert.throws(() => normalizeWorkflowStatus('unknown_state'), /非法派工单状态/)
+
+    // Create initial order with edited final prompt
+    const saved1 = await store.saveWorkflowOrder({
+      workflowId: 'codeup-EWUX-500',
+      platform: 'codeup',
+      kind: 'task-start',
+      mode: 'direct',
+      baseBranch: 'origin/master',
+      status: '待派发',
+      target: { id: 'issue-500', serialNumber: 'EWUX-500', title: '闭环派工测试', webUrl: 'https://devops.aliyun.com/projex/project/p1/task/issue-500' },
+      workspace: { path: 'C:\\Users\\scw\\project\\worktrees\\app\\feat-EWUX-500', branch: 'feat/EWUX-500' },
+      prompt: { kind: 'task-start', rendered: '最终编辑后的开工消息' },
+    })
+
+    const rawOnDisk = JSON.parse(await readFile(saved1.filePath, 'utf8'))
+    assert.equal(rawOnDisk.status, '待派发')
+    assert.equal(rawOnDisk.prompt.rendered, '最终编辑后的开工消息')
+    assert.equal(rawOnDisk.baseBranch, 'origin/master')
+    assert.equal(rawOnDisk.ownership.maintainer, 'dev-side')
+    assert.equal(rawOnDisk.ownership.singleWriter, true)
+    assert.equal(rawOnDisk.revision, 1)
+
+    // Valid transition: 待派发 -> 研发中 -> 待质量评审 -> 待确认 -> 已完成
+    const saved2 = await store.saveWorkflowOrder({ workflowId: 'codeup-EWUX-500', status: '研发中' }, { expectedRevision: 1 })
+    assert.equal(saved2.order.revision, 2)
+    assert.equal(saved2.order.status, '研发中')
+
+    // Optimistic lock prevents stale double-write
+    await assert.rejects(
+      () => store.saveWorkflowOrder({ workflowId: 'codeup-EWUX-500', status: '待质量评审' }, { expectedRevision: 1 }),
+      (error) => error.code === 'workflow-conflict',
+    )
+
+    // Invalid transition: 研发中 -> 已完成 (must go through 待质量评审 -> 待确认!)
+    assert.throws(
+      () => assertValidStatusTransition('研发中', '已完成'),
+      (error) => error.code === 'invalid-status-transition',
+    )
+    await assert.rejects(
+      () => store.saveWorkflowOrder({ workflowId: 'codeup-EWUX-500', status: '已完成' }),
+      (error) => error.code === 'invalid-status-transition',
+    )
+
+    // Legacy English status on disk is normalized on read and updated to Chinese
+    const legacyPath = store.orderPath('legacy-order')
+    await writeFile(legacyPath, JSON.stringify({
+      workflowId: 'legacy-order',
+      mode: 'direct',
+      status: 'ready_to_dispatch',
+      target: { id: 'legacy-1', serialNumber: 'LEG-1' },
+      workspace: { branch: 'feat/LEG-1' },
+    }), 'utf8')
+    const loadedLegacy = await store.loadWorkflowOrder('legacy-order')
+    assert.equal(loadedLegacy.status, '待派发')
+    const updatedLegacy = await store.saveWorkflowOrder({ workflowId: 'legacy-order', status: '研发中' })
+    assert.equal(updatedLegacy.order.status, '研发中')
+
+    // Reuse consistency check blocks task / mode / baseBranch mismatch
+    assert.throws(
+      () => verifyOrderReuseConsistency({
+        existingOrder: saved2.order,
+        targetId: 'issue-999',
+        mode: 'integration',
+        baseBranch: 'feat/other-base',
+      }),
+      (error) => {
+        assert.equal(error.code, 'workflow-reuse-mismatch')
+        assert.ok(error.message.includes('任务 ID 不一致'))
+        assert.ok(error.message.includes('施工模式不一致'))
+        assert.ok(error.message.includes('基线分支不一致'))
+        return true
+      },
+    )
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('integration coordination computes frontier, enforces ready-for-agent/frontier/circuit-breaker gates, and forbids release-branch escalation', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-integration-store-'))
+  const workflowDir = path.join(tempRoot, '.agent-workflows')
+  try {
+    const store = createWorkflowStore({ workflowDir })
+    const saved = await store.saveIntegrationCoordination({
+      featureSlug: 'billing-v3',
+      integrationBranch: 'feat/billing-v3',
+      internalMergeAuthorization: { authorized: true, scope: '内部 integration merge' },
+      slices: [
+        { sliceId: 'slice-01', branch: 'feat/billing-v3-slice-01', blockedBy: [], triageRole: 'ready-for-agent', mergedToIntegration: true },
+        { sliceId: 'slice-02', branch: 'feat/billing-v3-slice-02', blockedBy: ['slice-01'], triageRole: 'ready-for-agent', mergedToIntegration: false },
+        { sliceId: 'slice-03', branch: 'feat/billing-v3-slice-03', blockedBy: ['slice-02'], triageRole: 'ready-for-agent', mergedToIntegration: false },
+        { sliceId: 'slice-04', branch: 'feat/billing-v3-slice-04', blockedBy: ['slice-01'], triageRole: 'needs-triage', mergedToIntegration: false },
+      ],
+    }, { allowMergeStateMutation: true })
+
+    assert.deepEqual(saved.coordination.frontier, ['slice-02', 'slice-04'])
+    assert.equal(saved.coordination.internalMergeAuthorization.authorized, true)
+
+    // slice-02 is in frontier & ready-for-agent -> allowed
+    const allowed = validateIntegrationDispatch({
+      coordination: saved.coordination,
+      sliceId: 'slice-02',
+      baseBranch: 'feat/billing-v3',
+    })
+    assert.equal(allowed.ok, true)
+    assert.equal(allowed.baseBranch, 'feat/billing-v3')
+
+    // slice-03 is blocked by unmerged slice-02 -> rejected
+    assert.throws(
+      () => validateIntegrationDispatch({ coordination: saved.coordination, sliceId: 'slice-03' }),
+      (error) => error.code === 'integration-gate-blocked' && error.message.includes('slice-02'),
+    )
+
+    // slice-04 is in frontier but triageRole is needs-triage -> rejected
+    assert.throws(
+      () => validateIntegrationDispatch({ coordination: saved.coordination, sliceId: 'slice-04' }),
+      (error) => error.code === 'integration-gate-blocked' && error.message.includes('ready-for-agent'),
+    )
+
+    // slice trying to target master/test instead of integration branch -> rejected
+    assert.throws(
+      () => validateIntegrationDispatch({ coordination: saved.coordination, sliceId: 'slice-02', baseBranch: 'origin/master' }),
+      (error) => error.code === 'integration-gate-blocked' && error.message.includes('feat/billing-v3'),
+    )
+
+    // Cycle detection in Blocked by graph
+    assert.throws(
+      () => computeFrontier([
+        { sliceId: 'a', blockedBy: ['b'], mergedToIntegration: false },
+        { sliceId: 'b', blockedBy: ['a'], mergedToIntegration: false },
+      ]),
+      (error) => error.code === 'invalid-integration-graph' && error.message.includes('循环依赖'),
+    )
+
+    // Hard circuit breaker blocks new frontier slices
+    const tripped = await store.tripCircuitBreaker('billing-v3', '接口契约被打回 needs_changes')
+    assert.throws(
+      () => validateIntegrationDispatch({ coordination: tripped.coordination, sliceId: 'slice-02' }),
+      (error) => error.code === 'integration-circuit-breaker' && error.message.includes('硬熔断'),
+    )
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('review handoff builds complete packet and fixed prompt, forbids self-review, and enforces dual-bot HEAD verification', () => {
+  // Forbids same-context self-review
+  assert.throws(
+    () => buildReviewHandoffPacket({
+      reviewWorktree: 'C:\\Users\\scw\\project\\worktrees\\app\\feat-1',
+      reviewBranch: 'feat/1',
+      baseBranch: 'origin/master',
+      orderFile: 'C:\\Users\\scw\\project\\.agent-workflows\\codeup-1.json',
+      implementerContextId: 'ctx-1',
+      reviewerContextId: 'ctx-1',
+    }),
+    (error) => error.code === 'self-review-forbidden',
+  )
+
+  // Integration mode requires coordinationFile
+  assert.throws(
+    () => buildReviewHandoffPacket({
+      reviewWorktree: 'C:\\Users\\scw\\project\\worktrees\\app\\feat-billing',
+      reviewBranch: 'feat/billing',
+      baseBranch: 'origin/master',
+      mode: 'integration',
+      orderFile: 'C:\\Users\\scw\\project\\.agent-workflows\\codeup-billing.json',
+    }),
+    (error) => error.message.includes('协调记录'),
+  )
+
+  const packet = buildReviewHandoffPacket({
+    repositoryDir: 'C:\\Users\\scw\\project\\app',
+    reviewWorktree: 'C:\\Users\\scw\\project\\worktrees\\app\\feat-billing',
+    reviewBranch: 'feat/billing',
+    baseBranch: 'origin/master',
+    mode: 'integration',
+    specRef: 'https://codeup.aliyun.com/org/HdbsSteveRogers/blob/master/app/spec.md',
+    taskName: '账单重构',
+    taskUrl: 'https://devops.aliyun.com/projex/project/p1/task/t1',
+    orderFile: 'C:\\Users\\scw\\project\\.agent-workflows\\codeup-billing.json',
+    coordinationFile: 'C:\\Users\\scw\\project\\.agent-workflows\\billing-integration.json',
+    selfReportedVerification: 'npm run build && npm run check 全绿（3.2s）',
+    reviewHead: 'abcdef1234567',
+  })
+  assert.equal(packet.selfReportedVerification.claimStatus, '待复核声明')
+  assert.equal(packet.allowSelfSignOff, false)
+
+  const fixedPrompt = renderSingleAgentReviewPrompt(packet)
+  for (const required of [
+    'git diff origin/master...feat/billing',
+    '规范轴',
+    '业务轴',
+    'git status --porcelain',
+    '写共享数据库或外部系统的测试，未经人工同意不跑',
+    'pass / pass_with_risks / needs_changes / blocked',
+    '必须修改项',
+    '交付建议',
+    '待复核声明',
+    'billing-integration.json',
+    'application-feat.properties',
+    'slice 分支不得越级进 test/master',
+  ]) {
+    assert.ok(fixedPrompt.includes(required), `fixed review prompt missing "${required}"`)
+  }
+
+  const dualReq = renderDualBotReviewRequest(packet)
+  assert.ok(dualReq.includes('【评审请求】'))
+  assert.ok(dualReq.includes('待复核声明'))
+
+  // Dual-bot HEAD verification: valid pass_with_risks
+  const validReport = verifyDualBotReviewReport({
+    reportText: [
+      '【评审报告】',
+      '任务：账单重构    评审分支：feat/billing    评审时 HEAD：abcdef1234567',
+      '结论：pass_with_risks',
+      '复跑证据：npm run check 通过（2.1s）',
+      'git status 前后：一致',
+      '风险：1. 未覆盖慢网络重试',
+      '必须修改项：无；是否触发熔断：否',
+      '交付建议：允许合入 test',
+    ].join('\n'),
+    currentHead: 'abcdef1234567',
+    expectedBranch: 'feat/billing',
+  })
+  assert.equal(validReport.valid, true)
+  assert.equal(validReport.nextStatus, '待确认')
+  assert.equal(validReport.requiresOwnerRiskAck, true)
+
+  // Dual-bot HEAD mismatch invalidates report
+  const staleReport = verifyDualBotReviewReport({
+    reportText: [
+      '【评审报告】',
+      '任务：账单重构    评审分支：feat/billing    评审时 HEAD：1111111',
+      '结论：pass',
+      'git status 前后：一致',
+    ].join('\n'),
+    currentHead: '2222222',
+    expectedBranch: 'feat/billing',
+  })
+  assert.equal(staleReport.valid, false)
+  assert.equal(staleReport.invalidated, true)
+  assert.equal(staleReport.code, 'review-head-mismatch')
+
+  // Needs changes with circuit breaker
+  const breakerReport = verifyDualBotReviewReport({
+    reportText: [
+      '【评审报告】',
+      '任务：账单重构    评审分支：feat/billing    评审时 HEAD：abcdef1234567',
+      '结论：needs_changes',
+      'git status 前后：一致',
+      '必须修改项：src/api.js L20 接口字段变更；是否触发熔断：是',
+      '交付建议：不允许',
+    ].join('\n'),
+    currentHead: 'abcdef1234567',
+    expectedBranch: 'feat/billing',
+  })
+  assert.equal(breakerReport.valid, true)
+  assert.equal(breakerReport.nextStatus, '整改中')
+  assert.equal(breakerReport.circuitBreakerTriggered, true)
+})
+
+
+test('workflow state machine rejects new owner-confirm/done orders and blocked review bypasses', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-state-machine-'))
+  try {
+    const store = createWorkflowStore({ workflowDir: path.join(tempRoot, '.agent-workflows') })
+    for (const status of ['待确认', '已完成']) {
+      await assert.rejects(
+        () => store.saveWorkflowOrder({ workflowId: `new-${status}`, status }),
+        error => error.code === 'invalid-status-transition',
+      )
+    }
+    await store.saveWorkflowOrder({ workflowId: 'blocked-bypass', status: '研发中' })
+    await store.saveWorkflowOrder({ workflowId: 'blocked-bypass', status: '已阻塞' })
+    await assert.rejects(
+      () => store.saveWorkflowOrder({ workflowId: 'blocked-bypass', status: '待确认' }),
+      error => error.code === 'invalid-status-transition',
+    )
+    await assert.rejects(
+      () => store.saveWorkflowOrder({ workflowId: 'blocked-bypass', status: '待质量评审' }),
+      error => error.code === 'invalid-status-transition',
+    )
+    const restored = await store.saveWorkflowOrder({ workflowId: 'blocked-bypass', status: '研发中' })
+    assert.equal(restored.order.status, '研发中')
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('integration updates preserve unmentioned slices and reject forged merge/frontier state', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-integration-merge-'))
+  try {
+    const store = createWorkflowStore({ workflowDir: path.join(tempRoot, '.agent-workflows') })
+    await assert.rejects(
+      () => store.saveIntegrationCoordination({
+        featureSlug: 'forge-initial',
+        slices: [{ sliceId: 's1', mergedToIntegration: true }],
+      }),
+      error => error.code === 'integration-merge-state-protected',
+    )
+    const initial = await store.saveIntegrationCoordination({
+      featureSlug: 'preserve-slices',
+      integrationBranch: 'feat/preserve',
+      slices: [
+        { sliceId: 's1', branch: 'feat/preserve-s1', blockedBy: [], triageRole: 'ready-for-agent' },
+        { sliceId: 's2', branch: 'feat/preserve-s2', blockedBy: ['s1'], triageRole: 'ready-for-agent' },
+        { sliceId: 's3', branch: 'feat/preserve-s3', blockedBy: ['s2'], triageRole: 'ready-for-agent' },
+      ],
+      circuitBreaker: { tripped: true, reason: '接口评审打回', consecutiveFailures: 2 },
+    })
+    await assert.rejects(
+      () => store.saveIntegrationCoordination({
+        featureSlug: 'preserve-slices', frontier: ['s3'],
+        slices: [{ sliceId: 's1', mergedToIntegration: true }],
+      }),
+      error => error.code === 'integration-merge-state-protected',
+    )
+    const updated = await store.saveIntegrationCoordination({
+      featureSlug: 'preserve-slices', frontier: ['s3'],
+      slices: [{ sliceId: 's2', triageRole: 'needs-info' }],
+    })
+    assert.deepEqual(updated.coordination.slices.map(slice => slice.sliceId), ['s1', 's2', 's3'])
+    assert.equal(updated.coordination.slices[2].branch, 'feat/preserve-s3')
+    assert.deepEqual(updated.coordination.frontier, ['s1'])
+    assert.equal(updated.coordination.circuitBreaker.tripped, true)
+    assert.equal(updated.coordination.circuitBreaker.reason, '接口评审打回')
+    assert.equal(initial.coordination.slices[0].mergedToIntegration, false)
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('review report validation fails closed for missing/dirty fields and accepts unambiguous short HEAD prefixes', () => {
+  const currentHead = 'abcdef1234567890abcdef1234567890abcdef12'
+  const report = status => `评审分支：feat/review\n评审时 HEAD：abcdef1\n结论：pass\n${status ? `git status 前后：${status}` : ''}`
+  assert.equal(verifyDualBotReviewReport({ reportText: report(''), currentHead, expectedBranch: 'feat/review' }).code, 'review-status-missing')
+  assert.equal(verifyDualBotReviewReport({ reportText: report('发现新增脏文件'), currentHead, expectedBranch: 'feat/review' }).code, 'review-dirty-status')
+  assert.equal(verifyDualBotReviewReport({ reportText: report('不一致'), currentHead, expectedBranch: 'feat/review' }).code, 'review-dirty-status')
+  const missingBranch = report('一致').replace('评审分支：feat/review\n', '')
+  assert.equal(verifyDualBotReviewReport({ reportText: missingBranch, currentHead }).code, 'review-branch-missing')
+  assert.equal(verifyDualBotReviewReport({ reportText: report('一致'), currentHead, expectedBranch: 'feat/other' }).code, 'review-branch-mismatch')
+  assert.equal(verifyDualBotReviewReport({ reportText: report('一致'), currentHead: '', expectedBranch: 'feat/review' }).code, 'current-head-missing')
+  const accepted = verifyDualBotReviewReport({ reportText: report('一致'), currentHead, expectedBranch: 'feat/review' })
+  assert.equal(accepted.valid, true)
+  assert.equal(accepted.reviewedHead, 'abcdef1')
+  assert.equal(accepted.reviewedBranch, 'feat/review')
+})
+
+
+test('blocked recovery follows status history and a verified pass report', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-blocked-recovery-'))
+  try {
+    const store = createWorkflowStore({ workflowDir: path.join(tempRoot, '.agent-workflows') })
+    await store.saveWorkflowOrder({ workflowId: 'recovery', status: '研发中' })
+    await store.saveWorkflowOrder({ workflowId: 'recovery', status: '待质量评审' })
+    await store.saveWorkflowOrder({
+      workflowId: 'recovery',
+      status: '待确认',
+      review: { lastReport: { valid: true, conclusion: 'pass', reviewedHead: 'abcdef1' } },
+    })
+    await store.saveWorkflowOrder({ workflowId: 'recovery', status: '已阻塞' })
+    const restored = await store.saveWorkflowOrder({ workflowId: 'recovery', status: '待确认' })
+    assert.equal(restored.order.status, '待确认')
+
+    await store.saveWorkflowOrder({ workflowId: 'recovery', status: '整改中' })
+    await store.saveWorkflowOrder({
+      workflowId: 'recovery',
+      status: '已阻塞',
+      review: { lastReport: { valid: true, conclusion: 'needs_changes', reviewedHead: 'abcdef1' } },
+    })
+    await assert.rejects(
+      () => store.saveWorkflowOrder({ workflowId: 'recovery', status: '待确认' }),
+      error => error.code === 'invalid-status-transition',
+    )
+    const remediation = await store.saveWorkflowOrder({ workflowId: 'recovery', status: '整改中' })
+    assert.equal(remediation.order.status, '整改中')
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+
+test('owner confirmation requires a valid review report even without a blocked detour', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-review-evidence-'))
+  try {
+    const store = createWorkflowStore({ workflowDir: path.join(tempRoot, '.agent-workflows') })
+    await store.saveWorkflowOrder({ workflowId: 'review-evidence', status: '研发中' })
+    await store.saveWorkflowOrder({ workflowId: 'review-evidence', status: '待质量评审' })
+    await assert.rejects(
+      () => store.saveWorkflowOrder({ workflowId: 'review-evidence', status: '待确认' }),
+      error => error.code === 'invalid-status-transition',
+    )
+    const passed = await store.saveWorkflowOrder({
+      workflowId: 'review-evidence',
+      status: '待确认',
+      review: { lastReport: { valid: true, conclusion: 'pass_with_risks', reviewedHead: 'abcdef1' } },
+    })
+    assert.equal(passed.order.status, '待确认')
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('A: form-shaped integration submit keeps prerequisite dependencies and recomputed frontier', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-integration-a-'))
+  const workflowDir = path.join(tempRoot, '.agent-workflows')
+  try {
+    const store = createWorkflowStore({ workflowDir })
+    await store.saveIntegrationCoordination({
+      featureSlug: 'order-v3',
+      integrationBranch: 'feat/order-v3',
+      slices: [
+        { sliceId: 's1', branch: 'feat/order-v3-s1', triageRole: 'ready-for-agent', blockedBy: [] },
+        { sliceId: 's2', branch: 'feat/order-v3-s2', triageRole: 'ready-for-agent', blockedBy: ['s1'] },
+        { sliceId: 's3', branch: 'feat/order-v3-s3', triageRole: 'ready-for-agent', blockedBy: ['s2'] },
+      ],
+    })
+    // 修正后的表单只提交用户明确编辑的 s3；伪造的 frontier 不得被采信。
+    const updated = await store.saveIntegrationCoordination({
+      featureSlug: 'order-v3',
+      frontier: ['s3'],
+      slices: [
+        { sliceId: 's3', branch: 'feat/order-v3-s3', triageRole: 'ready-for-agent', blockedBy: ['s2'] },
+      ],
+    })
+    const byId = new Map(updated.coordination.slices.map(slice => [slice.sliceId, slice]))
+    assert.deepEqual(byId.get('s2').blockedBy, ['s1'])
+    assert.deepEqual(byId.get('s3').blockedBy, ['s2'])
+    assert.deepEqual(updated.coordination.frontier, ['s1'])
+    assert.equal(byId.get('s1').branch, 'feat/order-v3-s1')
+    assert.throws(
+      () => validateIntegrationDispatch({ coordination: updated.coordination, sliceId: 's2' }),
+      error => error.code === 'integration-gate-blocked',
+    )
+    // 即便旧式空数组误入 payload，也不得清空磁盘上的依赖图。
+    const afterEmpty = await store.saveIntegrationCoordination({
+      featureSlug: 'order-v3',
+      slices: [{ sliceId: 's2', blockedBy: [] }],
+    })
+    const s2 = afterEmpty.coordination.slices.find(slice => slice.sliceId === 's2')
+    assert.deepEqual(s2.blockedBy, ['s1'])
+    assert.deepEqual(afterEmpty.coordination.frontier, ['s1'])
+    const disk = JSON.parse(await readFile(store.coordinationPath('order-v3'), 'utf8'))
+    assert.deepEqual(disk.slices.find(slice => slice.sliceId === 's2').blockedBy, ['s1'])
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('B: order save scans integration branch/directory and blocks cross-task and same-task reuse', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-integration-b-'))
+  const workflowDir = path.join(tempRoot, '.agent-workflows')
+  const integrationDir = path.join(tempRoot, 'worktrees', 'order-v3-integration')
+  try {
+    const store = createWorkflowStore({ workflowDir })
+    const first = await store.saveWorkflowOrder({
+      workflowId: 'codeup-TASK-A',
+      target: { id: 'task-a', serialNumber: 'A-1' },
+      mode: 'integration',
+      baseBranch: 'feat/order-v3',
+      workspace: {
+        branch: 'feat/order-v3-s1', path: path.join(tempRoot, 'worktrees', 's1'),
+        integrationTargetDir: integrationDir,
+      },
+      integration: {
+        featureSlug: 'order-v3', integrationBranch: 'feat/order-v3',
+        integrationBaseBranch: 'origin/master', sliceId: 's1', sliceBranch: 'feat/order-v3-s1',
+      },
+    })
+    const originalBytes = await readFile(first.filePath)
+    const filesBefore = (await readdir(workflowDir)).sort()
+
+    // 跨任务：同名 integration 分支 + 不同 slice。
+    await assert.rejects(
+      () => store.saveWorkflowOrder({
+        workflowId: 'codeup-TASK-B',
+        target: { id: 'task-b', serialNumber: 'B-1' },
+        mode: 'integration',
+        baseBranch: 'feat/order-v3',
+        workspace: { branch: 'feat/order-v3-s2', path: path.join(tempRoot, 'worktrees', 's2') },
+        integration: {
+          featureSlug: 'order-v3', integrationBranch: 'feat/order-v3',
+          integrationBaseBranch: 'origin/master', sliceId: 's2', sliceBranch: 'feat/order-v3-s2',
+        },
+      }),
+      error => error.code === 'workflow-reuse-mismatch',
+    )
+    assert.deepEqual(await readFile(first.filePath), originalBytes)
+    assert.deepEqual((await readdir(workflowDir)).sort(), filesBefore)
+
+    // 同任务：改 integration 参数必须阻断。
+    await assert.rejects(
+      () => store.saveWorkflowOrder({
+        workflowId: 'codeup-TASK-A',
+        integration: {
+          featureSlug: 'order-v3', integrationBranch: 'feat/order-v3',
+          integrationBaseBranch: 'origin/master', sliceId: 's2', sliceBranch: 'feat/order-v3-s2',
+        },
+      }),
+      error => error.code === 'workflow-reuse-mismatch',
+    )
+    assert.deepEqual(await readFile(first.filePath), originalBytes)
+
+    // 目录复用：另一任务占用同一 integration worktree 目录。
+    await assert.rejects(
+      () => store.saveWorkflowOrder({
+        workflowId: 'codeup-TASK-C',
+        target: { id: 'task-c', serialNumber: 'C-1' },
+        mode: 'integration',
+        integration: {
+          featureSlug: 'other-v3', integrationBranch: 'feat/other-v3',
+          integrationBaseBranch: 'origin/master', sliceId: 's9', sliceBranch: 'feat/other-v3-s9',
+          integrationTargetDir: integrationDir,
+        },
+      }),
+      error => error.code === 'workflow-reuse-mismatch',
+    )
+    assert.deepEqual(await readFile(first.filePath), originalBytes)
+    assert.deepEqual((await readdir(workflowDir)).sort(), filesBefore)
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})

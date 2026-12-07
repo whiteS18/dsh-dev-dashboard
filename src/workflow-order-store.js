@@ -1,0 +1,218 @@
+import crypto from 'node:crypto'
+import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { defaultProjectBaseDir } from './clone.js'
+import { assertValidStatusTransition, normalizeWorkflowStatus } from './workflow-status.js'
+import { orderClaimsBranchOrPath, verifyOrderReuseConsistency } from './workflow-reuse.js'
+
+export const WORKFLOW_MODES = ['direct', 'integration', 'pr-review', 'pr-modify']
+export const SINGLE_WRITER_OWNERSHIP = Object.freeze({
+  maintainer: 'dev-side',
+  writer: 'dsh-dev-dashboard',
+  singleWriter: true,
+  policy: '开发侧唯一维护 .agent-workflows/；评审侧与施工子会话只读派工单，防止双写冲突。',
+})
+
+const PROTECTED_MUTATION_STATUSES = new Set(['研发中', '待质量评审', '整改中', '待确认'])
+
+function storeError(code, message, details = {}) {
+  const error = new Error(message)
+  error.code = code
+  error.details = details
+  return error
+}
+
+export function defaultWorkflowDir(baseDir = defaultProjectBaseDir()) {
+  if (process.env.AGENT_WORKFLOW_DIR?.trim()) return path.resolve(process.env.AGENT_WORKFLOW_DIR.trim())
+  return path.join(path.resolve(baseDir), '.agent-workflows')
+}
+
+export function sanitizeWorkflowId(value) {
+  const cleaned = String(value || '').trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
+  if (!cleaned || cleaned === '.' || cleaned === '..') return `wf-${Date.now()}`
+  return cleaned.slice(0, 120)
+}
+
+export function buildDefaultWorkflowId({ platform = 'codeup', kind = 'task-start', target = {} } = {}) {
+  const prefix = kind === 'pr-handle' ? `pr-${platform}` : String(platform || 'codeup')
+  const stem = target?.serialNumber || target?.id || `item-${Date.now()}`
+  return sanitizeWorkflowId(`${prefix}-${stem}`)
+}
+
+export async function writeJsonAtomic(filePath, data) {
+  await mkdir(path.dirname(filePath), { recursive: true })
+  const tmpName = `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+  const tmpPath = path.join(path.dirname(filePath), tmpName)
+  try {
+    await writeFile(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+    await rename(tmpPath, filePath)
+  } catch (error) {
+    await unlink(tmpPath).catch(() => {})
+    throw error
+  }
+}
+
+async function loadOrder(context, workflowId) {
+  if (!workflowId) return null
+  try {
+    const parsed = JSON.parse(await readFile(context.orderPath(workflowId), 'utf8'))
+    if (parsed && typeof parsed === 'object' && parsed.status) {
+      parsed.status = normalizeWorkflowStatus(parsed.status)
+    }
+    return parsed
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    throw error
+  }
+}
+
+async function listOrders(context) {
+  let entries
+  try {
+    entries = await readdir(context.resolvedDir)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return []
+    throw error
+  }
+  const orders = []
+  for (const name of entries) {
+    if (!name.endsWith('.json') || name.endsWith('-integration.json') || name.startsWith('last-')) continue
+    try {
+      const order = JSON.parse(await readFile(path.join(context.resolvedDir, name), 'utf8'))
+      if (order?.status) order.status = normalizeWorkflowStatus(order.status)
+      if (order && typeof order === 'object') orders.push(order)
+    } catch { /* Ignore corrupt/unrelated JSON while scanning. */ }
+  }
+  return orders
+}
+
+function reuseClaim(input) {
+  return {
+    integrationBranch: input.integrationBranch || '',
+    integrationSliceBranch: input.integrationSliceBranch || '',
+    integrationTargetDir: input.integrationTargetDir || '',
+  }
+}
+
+async function findMatching(context, input = {}) {
+  const { workflowId = '', branch = '', targetDir = '' } = input
+  const all = await listOrders(context)
+  return all.filter((order) => {
+    if (order.status === '已取消') return false
+    if (workflowId && order.workflowId === workflowId) return true
+    return orderClaimsBranchOrPath(order, branch, targetDir, reuseClaim(input))
+  })
+}
+
+async function findForTask(context, input = {}) {
+  const { workflowId = '', taskId = '', branch = '', targetDir = '' } = input
+  if (workflowId) {
+    const direct = await loadOrder(context, workflowId)
+    if (direct) return direct
+  }
+  const orders = await listOrders(context)
+  return orders.find(order => orderClaimsBranchOrPath(order, branch, targetDir, reuseClaim(input)))
+    || orders.find(order => taskId && order?.target?.id === taskId)
+    || null
+}
+
+function reuseInput(orderInput, existing, workflowId, mode) {
+  return {
+    workflowId,
+    targetId: orderInput.target?.id || existing?.target?.id || '',
+    serialNumber: orderInput.target?.serialNumber || existing?.target?.serialNumber || '',
+    mode,
+    baseBranch: orderInput.baseBranch || '',
+    worktreeBranch: orderInput.workspace?.branch || existing?.workspace?.branch || '',
+    workspacePath: orderInput.workspace?.path || existing?.workspace?.path || '',
+    integration: orderInput.integration || null,
+  }
+}
+
+async function assertOrderSaveGuards(context, { existing, workflowId, orderInput, mode, nextStatus }) {
+  if (nextStatus === '已取消') return
+  const check = reuseInput(orderInput, existing, workflowId, mode)
+  const matched = await findMatching(context, {
+    branch: check.worktreeBranch,
+    targetDir: check.workspacePath,
+    integrationBranch: check.integration?.integrationBranch || '',
+    integrationSliceBranch: check.integration?.sliceBranch || '',
+    integrationTargetDir: check.integration?.integrationTargetDir || '',
+  })
+  for (const other of matched) {
+    if (other.workflowId !== workflowId) verifyOrderReuseConsistency({ ...check, existingOrder: other })
+  }
+  const established = Boolean(existing?.workspace?.path || PROTECTED_MUTATION_STATUSES.has(existing?.status))
+  if (existing && established) {
+    verifyOrderReuseConsistency({
+      ...reuseInput(orderInput, null, workflowId, orderInput.mode || ''),
+      existingOrder: existing,
+    })
+  }
+}
+
+function assertRevision(existing, expectedRevision, workflowId) {
+  if (expectedRevision === null || !existing) return
+  if (Number(existing.revision || 0) === Number(expectedRevision)) return
+  throw storeError(
+    'workflow-conflict',
+    `派工单 ${workflowId} 已被其他写入更新（期望 revision=${expectedRevision}，当前=${existing.revision}）。`,
+    { workflowId, expectedRevision, actualRevision: existing.revision },
+  )
+}
+
+function mergeOrder(existing, orderInput, { workflowId, mode, nextStatus, now, transitionReason }) {
+  const history = Array.isArray(existing?.statusHistory) ? [...existing.statusHistory] : []
+  if (!existing || existing.status !== nextStatus) {
+    history.push({ from: existing?.status || '', to: nextStatus, at: now, reason: transitionReason || '' })
+  }
+  const blockedFromStatus = nextStatus === '已阻塞'
+    ? (existing?.status && existing.status !== '已阻塞' ? existing.status : (existing?.blockedFromStatus || ''))
+    : ''
+  return {
+    ...(existing || {}), ...orderInput,
+    schemaVersion: 'dev-loop-v3', workflowId, mode, status: nextStatus, blockedFromStatus,
+    statusHistory: history, ownership: { ...SINGLE_WRITER_OWNERSHIP },
+    revision: Number(existing?.revision || 0) + 1,
+    target: { ...(existing?.target || {}), ...(orderInput.target || {}) },
+    workspace: { ...(existing?.workspace || {}), ...(orderInput.workspace || {}) },
+    prompt: { ...(existing?.prompt || {}), ...(orderInput.prompt || {}) },
+    createdAt: existing?.createdAt || now, updatedAt: now,
+  }
+}
+
+async function saveOrder(context, orderInput, { expectedRevision = null, transitionReason = '' } = {}) {
+  if (!orderInput || typeof orderInput !== 'object') throw storeError('bad-request', '派工单内容必须是对象。')
+  const workflowId = sanitizeWorkflowId(orderInput.workflowId || buildDefaultWorkflowId(orderInput))
+  const existing = await loadOrder(context, workflowId)
+  assertRevision(existing, expectedRevision, workflowId)
+  const mode = orderInput.mode || existing?.mode || (orderInput.kind === 'pr-handle' ? 'pr-review' : 'direct')
+  if (!WORKFLOW_MODES.includes(mode)) throw storeError('bad-request', `不支持的施工模式：${mode}。`)
+  const nextStatus = orderInput.status
+    ? normalizeWorkflowStatus(orderInput.status)
+    : (existing?.status ? normalizeWorkflowStatus(existing.status) : '待派发')
+  assertValidStatusTransition(existing?.status || '', nextStatus, { existing, nextOrder: orderInput })
+  await assertOrderSaveGuards(context, { existing, workflowId, orderInput, mode, nextStatus })
+  const now = new Date().toISOString()
+  const merged = mergeOrder(existing, orderInput, { workflowId, mode, nextStatus, now, transitionReason })
+  const filePath = context.orderPath(workflowId)
+  await writeJsonAtomic(filePath, merged)
+  return { workflowId, filePath, order: merged }
+}
+
+export function createOrderStore({ baseDir = defaultProjectBaseDir(), workflowDir = '' } = {}) {
+  const resolvedDir = workflowDir ? path.resolve(workflowDir) : defaultWorkflowDir(baseDir)
+  const context = {
+    resolvedDir,
+    orderPath: workflowId => path.join(resolvedDir, `${sanitizeWorkflowId(workflowId)}.json`),
+  }
+  return {
+    getWorkflowDir: () => resolvedDir,
+    orderPath: context.orderPath,
+    loadWorkflowOrder: id => loadOrder(context, id),
+    listWorkflowOrders: () => listOrders(context),
+    findMatchingWorkflowOrders: input => findMatching(context, input),
+    findWorkflowOrderForTask: input => findForTask(context, input),
+    saveWorkflowOrder: (input, options) => saveOrder(context, input, options),
+  }
+}

@@ -11,6 +11,13 @@ for (const key of ['.', './client']) {
   assert.ok(target.endsWith('.js'))
   assert.ok((await lstat(join(root, target))).isFile())
 }
+const sourceModules = (await readdir(join(root, 'src'))).filter(name => name.endsWith('.js'))
+const packagedModules = manifest.files.filter(name => /^dist\/[^/]+\.js$/.test(name))
+assert.equal(packagedModules.length, sourceModules.length)
+for (const name of sourceModules) {
+  assert.ok(packagedModules.includes(`dist/${name}`), `Missing packaged module: ${name}`)
+  assert.ok((await lstat(join(root, 'dist', name))).isFile())
+}
 for (const locale of ['zh', 'en']) {
   const data = JSON.parse(await readFile(join(root, `locale/${locale}.json`), 'utf8'))
   assert.equal(typeof data.meta.title, 'string')

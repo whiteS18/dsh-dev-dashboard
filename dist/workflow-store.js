@@ -1,0 +1,34 @@
+import {
+  SINGLE_WRITER_OWNERSHIP,
+  WORKFLOW_MODES,
+  buildDefaultWorkflowId,
+  createOrderStore,
+  defaultWorkflowDir,
+  sanitizeWorkflowId,
+} from './workflow-order-store.js'
+import { createCoordinationStore } from './workflow-coordination-store.js'
+
+export { buildIntegrationRecord, mergeIntegrationSlices } from './workflow-integration-record.js'
+export { computeFrontier, validateIntegrationDispatch } from './workflow-integration.js'
+export {
+  WORKFLOW_STATUSES,
+  assertValidStatusTransition,
+  normalizeWorkflowStatus,
+} from './workflow-status.js'
+export { verifyOrderReuseConsistency } from './workflow-reuse.js'
+export {
+  SINGLE_WRITER_OWNERSHIP,
+  WORKFLOW_MODES,
+  buildDefaultWorkflowId,
+  defaultWorkflowDir,
+  sanitizeWorkflowId,
+}
+
+export function createWorkflowStore(options = {}) {
+  const orderStore = createOrderStore(options)
+  const coordinationStore = createCoordinationStore({
+    resolvedDir: orderStore.getWorkflowDir(),
+    ownership: SINGLE_WRITER_OWNERSHIP,
+  })
+  return { ...orderStore, ...coordinationStore }
+}

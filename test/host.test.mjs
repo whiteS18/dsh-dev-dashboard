@@ -1,9 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { CodeupError } from '../src/codeup.js'
 import { GitHubError } from '../src/github.js'
 import { apply as applyPlugin } from '../src/index.js'
 import { registerIssueRpc, RPC_CHANNEL } from '../src/issue-rpc.js'
+import { createWorkflowStore } from '../src/workflow-store.js'
 
 const ACCOUNT = { id: 'account-1', platform: 'codeup', username: 'tester' }
 const TOKEN = 'pt-host-test-secret'
@@ -54,6 +58,7 @@ function setup({
   token = TOKEN,
   api,
   cloneService,
+  workflowOptions,
   credentialsAvailable = true,
   connectionAvailable = true,
   webServerAvailable = true,
@@ -85,7 +90,7 @@ function setup({
       callback({ get, effect(setupEffect) { effects.push(setupEffect()); return () => {} } })
     },
   }
-  registerIssueRpc(ctx, config, api, cloneService)
+  registerIssueRpc(ctx, config, api, cloneService, workflowOptions)
   assert.deepEqual(injections, [['connection', 'webServer']])
   assert.equal(effects.length, 1)
   assert.equal(routes.length, 1)
@@ -379,8 +384,152 @@ test('cloneRepos resolves task repositories, clones sequentially, and handles em
   assert.equal(receivedCloneInput.token, TOKEN)
   assert.equal(receivedCloneInput.username, 'git-user')
   assert.equal(receivedCloneInput.worktreeBranch, 'PROJ-1')
+  assert.equal(receivedCloneInput.baseBranch, undefined)
   assert.equal(clonedResult.value.results.length, 2)
   assert.equal(JSON.stringify(clonedResult).includes(TOKEN), false)
+})
+
+test('cloneRepos validates and forwards optional baseBranch and rejects invalid git refs', async () => {
+  let repoCalls = 0
+  let receivedCloneInput = null
+  const { call } = setup({
+    api: {
+      async load() { return {} },
+      async detail() { return {} },
+      async repositories() {
+        repoCalls += 1
+        return {
+          user: { username: 'git-user' },
+          repositories: [
+            { id: '1', name: 'repo-a', path: 'repo-a', httpUrl: 'https://codeup.aliyun.com/org/repo-a.git' },
+          ],
+        }
+      },
+    },
+    cloneService: {
+      baseDir: () => '/Users/tester/project',
+      async cloneRepositories(input) {
+        receivedCloneInput = input
+        return {
+          baseDir: '/Users/tester/project',
+          empty: false,
+          results: [{
+            name: 'repo-a',
+            path: 'repo-a',
+            targetDir: '/Users/tester/project/worktrees/repo-a/PROJ-1',
+            status: 'cloned',
+            baseBranch: input.baseBranch || 'master',
+            error: '',
+          }],
+        }
+      },
+    },
+  })
+
+  // Whitespace-only baseBranch behaves identically to omitting it
+  const blankRes = await call('cloneRepos', {
+    accountId: ACCOUNT.id, organizationId: 'org-1', issueId: 'issue-1', worktreeBranch: 'PROJ-1', baseBranch: '   ',
+  })
+  assert.equal(blankRes.ok, true)
+  assert.equal(receivedCloneInput.baseBranch, undefined)
+
+  // Valid baseBranch with leading origin/ is normalized and forwarded
+  const integrationRes = await call('cloneRepos', {
+    accountId: ACCOUNT.id, organizationId: 'org-1', issueId: 'issue-1', worktreeBranch: 'PROJ-1', baseBranch: '  origin/feat/epic-1  ',
+  })
+  assert.equal(integrationRes.ok, true)
+  assert.equal(receivedCloneInput.baseBranch, 'feat/epic-1')
+
+  // Unsafe git refs are rejected before querying repositories or cloning
+  const callsBeforeBad = repoCalls
+  for (const badBranch of ['-bad', '--upload-pack=evil', 'feat/a..b', 'origin/', 'feat/with space', 'feat/@{0}', 123]) {
+    const badRes = await call('cloneRepos', {
+      accountId: ACCOUNT.id, organizationId: 'org-1', issueId: 'issue-1', baseBranch: badBranch,
+    })
+    assert.equal(badRes.ok, false, `expected failure for baseBranch=${String(badBranch)}`)
+    assert.equal(badRes.error.code, 'bad-request')
+  }
+  assert.equal(repoCalls, callsBeforeBad)
+})
+
+test('cloneRepos passes through reused-worktree and missing-baseBranch failure payloads intact', async () => {
+  let mode = 'reuse'
+  const { call } = setup({
+    api: {
+      async load() { return {} },
+      async detail() { return {} },
+      async repositories() {
+        return {
+          user: { username: 'git-user' },
+          repositories: [
+            { id: '1', name: 'repo-a', path: 'repo-a', httpUrl: 'https://codeup.aliyun.com/org/repo-a.git' },
+          ],
+        }
+      },
+    },
+    cloneService: {
+      baseDir: () => '/Users/tester/project',
+      async cloneRepositories(input) {
+        if (mode === 'reuse') {
+          return {
+            baseDir: '/Users/tester/project',
+            empty: false,
+            results: [{
+              name: 'repo-a',
+              path: 'repo-a',
+              targetDir: '/Users/tester/project/worktrees/repo-a/feat-PROJ-2',
+              status: 'exists',
+              branch: input.worktreeBranch,
+              baseBranch: '',
+              worktree: true,
+              worktreeCreated: false,
+              worktreeReused: true,
+              error: '',
+            }],
+          }
+        }
+        return {
+          baseDir: '/Users/tester/project',
+          empty: false,
+          results: [{
+            name: 'repo-a',
+            path: 'repo-a',
+            targetDir: '/Users/tester/project/worktrees/repo-a/feat-PROJ-3',
+            status: 'failed',
+            branch: input.worktreeBranch,
+            baseBranch: input.baseBranch,
+            branchCheckedOut: false,
+            worktree: true,
+            error: `找不到基础分支 ${input.baseBranch}。请确认该分支已存在于本地或已推送到远端仓库。`,
+          }],
+        }
+      },
+    },
+  })
+
+  const reused = await call('cloneRepos', {
+    accountId: ACCOUNT.id,
+    organizationId: 'org-1',
+    issueId: 'issue-2',
+    worktreeBranch: 'feat/PROJ-2',
+    baseBranch: 'feat/epic-1',
+  })
+  assert.equal(reused.ok, true)
+  assert.equal(reused.value.results[0].status, 'exists')
+  assert.equal(reused.value.results[0].worktreeReused, true)
+  assert.equal(reused.value.results[0].baseBranch, '')
+
+  mode = 'missing'
+  const missing = await call('cloneRepos', {
+    accountId: ACCOUNT.id,
+    organizationId: 'org-1',
+    issueId: 'issue-3',
+    worktreeBranch: 'feat/PROJ-3',
+    baseBranch: 'origin/feat/missing-base',
+  })
+  assert.equal(missing.ok, true)
+  assert.equal(missing.value.results[0].status, 'failed')
+  assert.ok(missing.value.results[0].error.includes('feat/missing-base'))
 })
 
 test('routes GitHub accounts to the GitHub API for load, detail, cloneRepos, and redacts GitHubError tokens', async () => {
@@ -622,4 +771,529 @@ test('listPrs and prDetail forward bounded params for both Codeup and GitHub acc
   assert.equal(ghDetail.ok, true)
   assert.equal(ghDetail.value.description, 'GitHub PR detail')
   assert.equal(JSON.stringify(ghDetail).includes(TOKEN), false)
+})
+
+test('promptTemplates and renderPrompt load live truth-source and fail explicitly when truth-source is unavailable', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-host-prompt-'))
+  try {
+    const missing = setup({
+      workflowOptions: {
+        workflowDir: path.join(tempRoot, '.agent-workflows'),
+        promptTemplatesPath: path.join(tempRoot, 'does-not-exist', 'prompt-templates.mjs'),
+      },
+    })
+    const tplFail = await missing.call('promptTemplates', {})
+    assert.equal(tplFail.ok, false)
+    assert.equal(tplFail.error.code, 'prompt-source-unavailable')
+
+    const renderFail = await missing.call('renderPrompt', {
+      kind: 'task-start',
+      platform: 'codeup',
+      issue: { id: 'T-1', serialNumber: 'DSH-1', title: 'Test' },
+    })
+    assert.equal(renderFail.ok, false)
+    assert.equal(renderFail.error.code, 'prompt-source-unavailable')
+
+    const live = setup({
+      workflowOptions: {
+        workflowDir: path.join(tempRoot, '.agent-workflows'),
+      },
+    })
+    const tplOk = await live.call('promptTemplates', {})
+    assert.equal(tplOk.ok, true)
+    assert.match(tplOk.value.sourcePath, /git-workflow-mcp[\\/]prompt-templates\.mjs$/)
+    assert.ok(tplOk.value.taskStart.includes('{{serial}}'))
+    assert.ok(tplOk.value.taskStart.includes('{{meta}}'))
+    assert.ok(tplOk.value.statusTransitionRule.length > 10)
+
+    const rendered = await live.call('renderPrompt', {
+      kind: 'task-start',
+      platform: 'codeup',
+      mode: 'direct',
+      baseBranch: 'origin/master',
+      worktreeBranch: 'feat/DSH-10',
+      issue: { id: '10', serialNumber: 'DSH-10', title: '对齐 v3', url: 'https://projex.aliyun.com/10' },
+      autoPrompt: { taskStart: '只保留自定义一句：{{title}}' },
+    })
+    assert.equal(rendered.ok, true)
+    assert.ok(rendered.value.rendered.includes('【v3 运行边界与派工约束'))
+    assert.ok(rendered.value.rendered.includes('只保留自定义一句：对齐 v3'))
+    assert.ok(rendered.value.rendered.includes(tplOk.value.statusTransitionRule))
+    assert.ok(rendered.value.rendered.includes('实现与验证已完成，待质量评审'))
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('saveWorkflowOrder, cloneRepos reuse mismatch, and failure blocking persist real JSON in .agent-workflows', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-host-order-'))
+  const workflowDir = path.join(tempRoot, '.agent-workflows')
+  let cloneMode = 'ok'
+
+  const { call } = setup({
+    workflowOptions: { workflowDir },
+    api: {
+      codeup: {
+        async repositories() {
+          return {
+            user: { username: 'dev-user' },
+            repositories: [{ id: '1', name: 'repo-a', path: 'repo-a', httpUrl: 'https://codeup.aliyun.com/org/repo-a.git' }],
+          }
+        },
+      },
+    },
+    cloneService: {
+      baseDir: () => path.join(tempRoot, 'project'),
+      async cloneRepositories(input) {
+        if (cloneMode === 'reuse-check' && typeof input.verifyReuse === 'function') {
+          try {
+            await input.verifyReuse({ branch: input.worktreeBranch, targetDir: path.join(tempRoot, 'project', 'worktrees', 'repo-a', 'feat-T1') })
+          } catch (err) {
+            return {
+              baseDir: path.join(tempRoot, 'project'),
+              empty: false,
+              results: [{ name: 'repo-a', path: 'repo-a', status: 'failed', error: err.message }],
+            }
+          }
+        }
+        return {
+          baseDir: path.join(tempRoot, 'project'),
+          empty: false,
+          results: [{
+            name: 'repo-a',
+            path: 'repo-a',
+            targetDir: path.join(tempRoot, 'project', 'worktrees', 'repo-a', 'feat-T1'),
+            repositoryDir: path.join(tempRoot, 'project', 'repo-a'),
+            branch: input.worktreeBranch,
+            baseBranch: input.baseBranch || 'master',
+            status: 'cloned',
+            worktree: true,
+            error: '',
+          }],
+        }
+      },
+    },
+  })
+
+  try {
+    const finalDraft = '用户编辑后的最终派工草稿内容'
+    const saved = await call('saveWorkflowOrder', {
+      order: {
+        workflowId: 'codeup-T1',
+        kind: 'task-start',
+        mode: 'direct',
+        status: '待派发',
+        baseBranch: 'master',
+        target: { id: 'issue-1', serialNumber: 'T1', title: '任务一' },
+        workspace: { branch: 'feat/T1' },
+        prompt: { kind: 'task-start', rendered: finalDraft },
+      },
+    })
+    assert.equal(saved.ok, true)
+    assert.equal(saved.value.order.status, '待派发')
+    assert.equal(saved.value.order.ownership.maintainer, 'dev-side')
+
+    const diskJson = JSON.parse(await readFile(path.join(workflowDir, 'codeup-T1.json'), 'utf8'))
+    assert.equal(diskJson.prompt.rendered, finalDraft)
+
+    // Successful clone updates workspace in order while keeping prompt.rendered intact
+    const okClone = await call('cloneRepos', {
+      accountId: ACCOUNT.id,
+      organizationId: 'org-1',
+      issueId: 'issue-1',
+      workflowId: 'codeup-T1',
+      mode: 'direct',
+      baseBranch: 'master',
+      worktreeBranch: 'feat/T1',
+    })
+    assert.equal(okClone.ok, true)
+    const afterOk = await call('getWorkflowOrder', { workflowId: 'codeup-T1' })
+    assert.equal(afterOk.ok, true)
+    assert.equal(afterOk.value.order.prompt.rendered, finalDraft)
+    assert.match(afterOk.value.order.workspace.path, /worktrees[\\/]repo-a[\\/]feat-T1$/)
+
+    // Reuse with mismatched baseBranch triggers verifyReuse failure and marks order 已阻塞
+    cloneMode = 'reuse-check'
+    const mismatchClone = await call('cloneRepos', {
+      accountId: ACCOUNT.id,
+      organizationId: 'org-1',
+      issueId: 'issue-1',
+      workflowId: 'codeup-T1',
+      mode: 'direct',
+      baseBranch: 'feat/other-base',
+      worktreeBranch: 'feat/T1',
+    })
+    assert.equal(mismatchClone.ok, true)
+    assert.equal(mismatchClone.value.results[0].status, 'failed')
+    assert.match(mismatchClone.value.results[0].error, /基线分支不一致/)
+
+    const afterFail = await call('getWorkflowOrder', { workflowId: 'codeup-T1' })
+    assert.equal(afterFail.value.order.status, '已阻塞')
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('integration coordination enforces frontier, ready-for-agent, and circuit breaker before cloneRepos', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-host-integration-'))
+  const workflowDir = path.join(tempRoot, '.agent-workflows')
+  let cloneCalls = 0
+  let receivedIntegration = null
+
+  const { call } = setup({
+    workflowOptions: { workflowDir },
+    api: {
+      codeup: {
+        async repositories() {
+          return {
+            user: { username: 'dev-user' },
+            repositories: [{ id: '1', name: 'repo-a', path: 'repo-a', httpUrl: 'https://codeup.aliyun.com/org/repo-a.git' }],
+          }
+        },
+      },
+    },
+    cloneService: {
+      baseDir: () => path.join(tempRoot, 'project'),
+      async cloneRepositories(input) {
+        cloneCalls += 1
+        receivedIntegration = input.integration
+        return {
+          baseDir: path.join(tempRoot, 'project'),
+          empty: false,
+          results: [{
+            name: 'repo-a',
+            path: 'repo-a',
+            targetDir: path.join(tempRoot, 'project', 'worktrees', 'repo-a', 'feat-order-s1'),
+            integrationTargetDir: path.join(tempRoot, 'project', 'worktrees', 'repo-a', 'feat-order-int'),
+            branch: input.worktreeBranch,
+            baseBranch: input.integration.integrationBranch,
+            status: 'cloned',
+            worktree: true,
+            error: '',
+          }],
+        }
+      },
+    },
+  })
+
+  try {
+    const coordRes = await call('saveIntegrationCoordination', {
+      featureSlug: 'order-v3',
+      integrationBranch: 'feat/order-int',
+      integrationBaseBranch: 'origin/master',
+      internalMergeAuthorization: { authorized: true, scope: 's1,s2' },
+      slices: [
+        { sliceId: 's1', branch: 'feat/order-s1', triageRole: 'ready-for-agent', blockedBy: [], mergedToIntegration: false },
+        { sliceId: 's2', branch: 'feat/order-s2', triageRole: 'ready-for-agent', blockedBy: ['s1'], mergedToIntegration: false },
+        { sliceId: 's3', branch: 'feat/order-s3', triageRole: 'needs-triage', blockedBy: [], mergedToIntegration: false },
+      ],
+    })
+    assert.equal(coordRes.ok, true)
+    assert.deepEqual(coordRes.value.coordination.frontier, ['s1', 's3'])
+
+    // Blocked non-frontier slice s2 fails BEFORE cloneService is ever called
+    const blockedRes = await call('cloneRepos', {
+      accountId: ACCOUNT.id,
+      organizationId: 'org-1',
+      issueId: 'issue-s2',
+      mode: 'integration',
+      baseBranch: 'feat/order-int',
+      worktreeBranch: 'feat/order-s2',
+      integration: { featureSlug: 'order-v3', sliceId: 's2', sliceBranch: 'feat/order-s2' },
+    })
+    assert.equal(blockedRes.ok, false)
+    assert.equal(blockedRes.error.code, 'integration-gate-blocked')
+    assert.equal(cloneCalls, 0)
+
+    // Non-ready-for-agent slice s3 fails
+    const triageFail = await call('cloneRepos', {
+      accountId: ACCOUNT.id,
+      organizationId: 'org-1',
+      issueId: 'issue-s3',
+      mode: 'integration',
+      baseBranch: 'feat/order-int',
+      worktreeBranch: 'feat/order-s3',
+      integration: { featureSlug: 'order-v3', sliceId: 's3', sliceBranch: 'feat/order-s3' },
+    })
+    assert.equal(triageFail.ok, false)
+    assert.equal(triageFail.error.code, 'integration-gate-blocked')
+    assert.equal(cloneCalls, 0)
+
+    // Ready frontier slice s1 succeeds
+    const okSlice = await call('cloneRepos', {
+      accountId: ACCOUNT.id,
+      organizationId: 'org-1',
+      issueId: 'issue-s1',
+      mode: 'integration',
+      baseBranch: 'feat/order-int',
+      worktreeBranch: 'feat/order-s1',
+      integration: { featureSlug: 'order-v3', sliceId: 's1', sliceBranch: 'feat/order-s1' },
+    })
+    assert.equal(okSlice.ok, true)
+    assert.equal(cloneCalls, 1)
+    assert.equal(receivedIntegration.integrationBranch, 'feat/order-int')
+    assert.deepEqual(receivedIntegration.frontier, ['s1', 's3'])
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('cloneRepo forwards prActionMode review vs modify and prepareReviewHandoff + verifyReviewReport enforce HEAD and anti-self-review', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-host-review-'))
+  const workflowDir = path.join(tempRoot, '.agent-workflows')
+  const workflowStore = createWorkflowStore({ workflowDir })
+  let receivedPrMode = ''
+  let currentHead = 'abcdef1234567'
+
+  const { call } = setup({
+    workflowOptions: { workflowStore },
+    api: {
+      codeup: {
+        async repository() {
+          return {
+            user: { username: 'dev-user' },
+            repository: { id: '101', name: 'backend', path: 'backend', httpUrl: 'https://codeup.aliyun.com/org/backend.git' },
+          }
+        },
+      },
+    },
+    cloneService: {
+      baseDir: () => path.join(tempRoot, 'project'),
+      async getHeadCommit() { return currentHead },
+      async cloneRepositories(input) {
+        receivedPrMode = input.prActionMode || ''
+        return {
+          baseDir: path.join(tempRoot, 'project'),
+          empty: false,
+          results: [{
+            name: 'backend',
+            path: 'backend',
+            targetDir: path.join(tempRoot, 'project', 'worktrees', 'backend', receivedPrMode === 'review' ? 'review-feat-pr1' : 'feat-pr1'),
+            repositoryDir: path.join(tempRoot, 'project', 'backend'),
+            branch: input.branch,
+            prActionMode: receivedPrMode,
+            readonly: receivedPrMode === 'review',
+            reviewHead: receivedPrMode === 'review' ? 'abcdef1234567' : '',
+            status: 'cloned',
+            worktree: true,
+            error: '',
+          }],
+        }
+      },
+    },
+  })
+
+  try {
+    // PR review vs modify isolation
+    const reviewClone = await call('cloneRepo', {
+      accountId: ACCOUNT.id,
+      organizationId: 'org-1',
+      repositoryId: '101',
+      branch: 'feat/pr1',
+      prActionMode: 'review',
+    })
+    assert.equal(reviewClone.ok, true)
+    assert.equal(receivedPrMode, 'review')
+    assert.equal(reviewClone.value.results[0].readonly, true)
+
+    const badPrMode = await call('cloneRepo', {
+      accountId: ACCOUNT.id,
+      organizationId: 'org-1',
+      repositoryId: '101',
+      branch: 'feat/pr1',
+      prActionMode: 'force-merge',
+    })
+    assert.equal(badPrMode.ok, false)
+    assert.equal(badPrMode.error.code, 'bad-request')
+
+    // Save order + integration coord to test handoff + dual-bot HEAD & circuit breaker
+    await workflowStore.saveIntegrationCoordination({
+      featureSlug: 'pay-v3',
+      integrationBranch: 'feat/pay-v3-int',
+      slices: [{ sliceId: 's1', branch: 'feat/pay-s1', triageRole: 'ready-for-agent', blockedBy: [], mergedToIntegration: true }],
+    }, { allowMergeStateMutation: true })
+    await call('saveWorkflowOrder', {
+      order: {
+        workflowId: 'codeup-pay-1',
+        mode: 'integration',
+        status: '研发中',
+        baseBranch: 'origin/master',
+        target: { id: 'pay-1', title: '支付闭环', url: 'https://projex.aliyun.com/pay-1' },
+        workspace: {
+          path: path.join(tempRoot, 'project', 'worktrees', 'backend', 'feat-pay-s1'),
+          integrationTargetDir: path.join(tempRoot, 'project', 'worktrees', 'backend', 'feat-pay-v3-int'),
+          repositoryDir: path.join(tempRoot, 'project', 'backend'),
+          branch: 'feat/pay-s1',
+        },
+        integration: { featureSlug: 'pay-v3', integrationBranch: 'feat/pay-v3-int', integrationBaseBranch: 'origin/master' },
+      },
+    })
+
+    // Self-review blocked
+    const selfReview = await call('prepareReviewHandoff', {
+      workflowId: 'codeup-pay-1',
+      implementerContextId: 'ctx-1',
+      reviewerContextId: 'ctx-1',
+    })
+    assert.equal(selfReview.ok, false)
+    assert.equal(selfReview.error.code, 'self-review-forbidden')
+
+    // Valid handoff transitions order to 待质量评审 and builds complete fixedPrompt
+    const handoff = await call('prepareReviewHandoff', {
+      workflowId: 'codeup-pay-1',
+      specRef: '.codex-tasks/pay/SPEC.md',
+      selfReportedVerification: 'npm run check 通过（20/20）',
+      topology: 'dual-bot',
+    })
+    assert.equal(handoff.ok, true)
+    assert.equal(handoff.value.status, '待质量评审')
+    assert.equal(handoff.value.packet.reviewHead, 'abcdef1234567')
+    assert.equal(handoff.value.packet.selfReportedVerification.claimStatus, '待复核声明')
+    assert.ok(handoff.value.fixedPrompt.includes('git status --porcelain'))
+    assert.ok(handoff.value.fixedPrompt.includes('四级') || handoff.value.fixedPrompt.includes('pass / pass_with_risks / needs_changes / blocked'))
+    assert.ok(handoff.value.dualBotRequest.includes('【评审请求】'))
+
+    // HEAD mismatch invalidates report and does NOT transition to 待确认
+    const staleReport = await call('verifyReviewReport', {
+      workflowId: 'codeup-pay-1',
+      reportText: '评审分支：feat/pay-v3-int\n评审时 HEAD：9999999aaaaaaa\n结论：pass\ngit status 前后：一致',
+    })
+    assert.equal(staleReport.ok, true)
+    assert.equal(staleReport.value.verification.valid, false)
+    assert.equal(staleReport.value.verification.code, 'review-head-mismatch')
+    assert.equal(staleReport.value.order.status, '待质量评审')
+
+    // Valid needs_changes with circuit breaker transitions to 整改中 and trips integration circuit breaker
+    const cbReport = await call('verifyReviewReport', {
+      workflowId: 'codeup-pay-1',
+      reportText: '评审分支：feat/pay-v3-int\n评审时 HEAD：abcdef1234567\n结论：needs_changes\ngit status 前后：一致\n是否触发熔断：是\n交付建议：不允许',
+    })
+    assert.equal(cbReport.ok, true)
+    assert.equal(cbReport.value.verification.valid, true)
+    assert.equal(cbReport.value.order.status, '整改中')
+    assert.equal(cbReport.value.circuitBreakerTripped, true)
+
+    const coordAfter = await call('getIntegrationCoordination', { featureSlug: 'pay-v3' })
+    assert.equal(coordAfter.value.coordination.circuitBreaker.tripped, true)
+
+    currentHead = ''
+    const missingHead = await call('verifyReviewReport', {
+      workflowId: 'codeup-pay-1',
+      reportText: '评审分支：feat/pay-v3-int\n评审时 HEAD：abcdef1234567\n结论：pass\ngit status 前后：一致',
+    })
+    assert.equal(missingHead.ok, true)
+    assert.equal(missingHead.value.verification.code, 'current-head-missing')
+    assert.equal(missingHead.value.order.status, '整改中')
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+
+test('renderPrompt preview is strictly read-only and exp continuation uses existing workspace and webUrl', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-preview-readonly-'))
+  const workflowDir = path.join(tempRoot, '.agent-workflows')
+  const { call } = setup({
+    workflowOptions: {
+      workflowDir,
+      promptTemplatesPath: path.resolve(process.cwd(), '../../../git-workflow-mcp/prompt-templates.mjs'),
+    },
+    cloneService: { baseDir: () => tempRoot, async getHeadCommit() { return 'abcdef1234567' } },
+  })
+  try {
+    const preview = await call('renderPrompt', {
+      kind: 'task-start', platform: 'codeup', mode: 'integration', validateGate: false,
+      issue: { id: 'cancel-1', serialNumber: 'CANCEL-1', title: '取消预览' },
+      worktreeBranch: 'feat/cancel-s1',
+      integration: {
+        featureSlug: 'cancel-leak', integrationBranch: 'feat/cancel-int', sliceId: 's1',
+        slices: [{ sliceId: 's1', branch: 'feat/cancel-s1', blockedBy: [], triageRole: 'ready-for-agent' }],
+      },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    await assert.rejects(() => readdir(workflowDir), error => error.code === 'ENOENT')
+
+    const workspacePath = path.join(tempRoot, 'exp', 'demo')
+    const saved = await call('saveWorkflowOrder', {
+      order: {
+        workflowId: 'codeup-exp-continue', kind: 'task-start', mode: 'direct', status: '研发中',
+        target: { id: 'exp-1', serialNumber: 'EXP-1', webUrl: 'https://devops.aliyun.com/task/exp-1' },
+        workspace: { path: workspacePath, branch: 'feat/normal-branch' },
+      },
+    })
+    assert.equal(saved.ok, true)
+    const before = await readdir(workflowDir)
+    const continued = await call('renderPrompt', {
+      kind: 'task-continue', workflowId: 'codeup-exp-continue', platform: 'codeup',
+      issue: { id: 'exp-1', serialNumber: 'EXP-1', title: '实验续做' }, validateGate: false,
+    })
+    assert.equal(continued.ok, true)
+    assert.equal(continued.value.expException, true)
+    assert.match(continued.value.rendered, /严禁同步到 HdbsSteveRogers/)
+    assert.deepEqual(await readdir(workflowDir), before)
+
+    const handoff = await call('prepareReviewHandoff', { workflowId: 'codeup-exp-continue' })
+    assert.equal(handoff.ok, true)
+    assert.equal(handoff.value.packet.taskUrl, 'https://devops.aliyun.com/task/exp-1')
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('saveWorkflowOrder scans branch and targetDir collisions before overwriting any order', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'dsh-reuse-preflight-'))
+  const workflowDir = path.join(tempRoot, '.agent-workflows')
+  const { call } = setup({ workflowOptions: { workflowDir } })
+  const targetDir = path.join(tempRoot, 'worktrees', 'repo', 'feat-shared')
+  try {
+    const original = await call('saveWorkflowOrder', {
+      order: {
+        workflowId: 'codeup-task-a', mode: 'direct', status: '研发中', baseBranch: 'origin/master',
+        target: { id: 'task-a', serialNumber: 'TASK-A' },
+        workspace: { path: targetDir, branch: 'feat/shared' },
+      },
+    })
+    assert.equal(original.ok, true)
+    const before = await readFile(path.join(workflowDir, 'codeup-task-a.json'), 'utf8')
+    const collisions = [
+      {
+        workflowId: 'codeup-task-b', mode: 'direct', status: '待派发', baseBranch: 'origin/master',
+        target: { id: 'task-b', serialNumber: 'TASK-B' }, workspace: { branch: 'feat/shared' },
+      },
+      {
+        workflowId: 'codeup-task-c', mode: 'direct', status: '待派发', baseBranch: 'origin/master',
+        target: { id: 'task-c', serialNumber: 'TASK-C' },
+        workspace: { path: targetDir, branch: 'feat/other' },
+      },
+      {
+        workflowId: 'codeup-task-a', mode: 'direct', status: '研发中', baseBranch: 'feat/new-base',
+        target: { id: 'task-a', serialNumber: 'TASK-A' },
+        workspace: { path: targetDir, branch: 'feat/shared' },
+      },
+      {
+        workflowId: 'codeup-task-a', mode: 'integration', status: '研发中', baseBranch: 'feat/int',
+        target: { id: 'task-a', serialNumber: 'TASK-A' },
+        workspace: { path: targetDir, branch: 'feat/shared' },
+        integration: { featureSlug: 'new-int', integrationBranch: 'feat/int', sliceId: 's1' },
+      },
+    ]
+    for (const order of collisions) {
+      const result = await call('saveWorkflowOrder', { order })
+      assert.equal(result.ok, false)
+      assert.equal(result.error.code, 'workflow-reuse-mismatch')
+      assert.equal(await readFile(path.join(workflowDir, 'codeup-task-a.json'), 'utf8'), before)
+    }
+    await assert.rejects(() => readFile(path.join(workflowDir, 'codeup-task-b.json'), 'utf8'), error => error.code === 'ENOENT')
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+
+test('Host schema and built artifact default confirmBeforeSend to true for first use', async () => {
+  const pattern = /confirmBeforeSend:\s*Schema\.boolean\(\)\.default\(true\)/
+  const source = await readFile(new URL('../src/index.js', import.meta.url), 'utf8')
+  const built = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  assert.match(source, pattern)
+  assert.equal(built, source)
 })
