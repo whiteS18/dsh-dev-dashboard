@@ -1196,7 +1196,7 @@ test('renderPrompt preview is strictly read-only and exp continuation uses exist
   const { call } = setup({
     workflowOptions: {
       workflowDir,
-      promptTemplatesPath: path.resolve(process.cwd(), '../../../git-workflow-mcp/prompt-templates.mjs'),
+      promptTemplatesPath: path.resolve(process.cwd(), '../git-workflow-mcp/prompt-templates.mjs'),
     },
     cloneService: { baseDir: () => tempRoot, async getHeadCommit() { return 'abcdef1234567' } },
   })

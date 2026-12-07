@@ -1,0 +1,606 @@
+// Bundle fragment of src/client.js — concatenated into dist/client.js by
+// build.mjs at an /* include: */ marker. Lives inside the module factory scope:
+// no imports/exports here; shared helpers come from sibling fragments.
+
+    async function persistExistingWorkflowBlocked(rpc, workflowId, reason) {
+      if (!rpc || !workflowId) return null
+      const existing = await callRpc(rpc, 'getWorkflowOrder', { workflowId })
+      if (!existing?.order) return null
+      return callRpc(rpc, 'saveWorkflowOrder', {
+        order: { workflowId, status: '已阻塞', lastError: String(reason || '环境准备异常') },
+        transitionReason: String(reason || '环境准备异常'),
+      })
+    }
+
+    function remoteValue(result) {
+      if (result && typeof result === 'object' && 'ok' in result) {
+        if (result.ok === false) {
+          throw new Error(result.error?.message || 'remote call failed')
+        }
+        return result.value
+      }
+      return result
+    }
+
+    function newSessionRequestId() {
+      try {
+        return crypto.randomUUID()
+      } catch (_error) {
+        return `req-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      }
+    }
+
+    const TASK_PROMPT_VARS = ['platform', 'title', 'serial', 'type', 'status', 'project', 'url', 'meta', 'description']
+    const PR_PROMPT_VARS = ['platform', 'repo', 'title', 'serial', 'state', 'sourceBranch', 'targetBranch', 'branches', 'author', 'reviewers', 'url', 'meta', 'description']
+
+    function resolvePreDispatchStatus(currentStatus) {
+      if (currentStatus === '研发中' || currentStatus === '整改中') return currentStatus
+      if (currentStatus === '待质量评审' || currentStatus === '待确认') return currentStatus
+      return '待派发'
+    }
+
+    function resolveActiveDispatchStatus(currentStatus, fallbackStatus = '研发中') {
+      if (currentStatus === '整改中') return '整改中'
+      if (fallbackStatus === '研发中' && (currentStatus === '待质量评审' || currentStatus === '待确认')) {
+        return '整改中'
+      }
+      return fallbackStatus
+    }
+
+    function defaultIntegrationForm(seed = null) {
+      const src = seed && typeof seed === 'object' ? seed : {}
+      const blockedList = Array.isArray(src.blockedBy) ? src.blockedBy : []
+      const mergedList = Array.isArray(src.mergedSlices) ? src.mergedSlices : []
+      return {
+        featureSlug: String(src.featureSlug || '').trim(),
+        integrationBranch: String(src.integrationBranch || '').trim(),
+        integrationBaseBranch: String(src.integrationBaseBranch || 'origin/master').trim() || 'origin/master',
+        sliceId: String(src.sliceId || '').trim(),
+        triageRole: String(src.triageRole || 'ready-for-agent').trim() || 'ready-for-agent',
+        blockedByText: typeof src.blockedByText === 'string' ? src.blockedByText : blockedList.join(', '),
+        mergedSlicesText: typeof src.mergedSlicesText === 'string' ? src.mergedSlicesText : mergedList.join(', '),
+        frontierText: typeof src.frontierText === 'string'
+          ? src.frontierText
+          : (Array.isArray(src.frontier) ? src.frontier.join(', ') : ''),
+        circuitBreakerText: typeof src.circuitBreakerText === 'string'
+          ? src.circuitBreakerText
+          : (src.circuitBreaker?.tripped ? `已触发：${src.circuitBreaker.reason || '硬熔断'}` : ''),
+        internalMergeAuthorized: Boolean(src.internalMergeAuthorized ?? src.internalMergeAuthorization?.authorized),
+        internalMergeScope: String(src.internalMergeScope || src.internalMergeAuthorization?.scope || '').trim(),
+      }
+    }
+
+    const MARKDOWN_HEADING_RE = /^\s{0,3}#{1,6}\s/
+    const BLOCKED_BY_LABEL = '(?:block(?:ed)?\\s*[-_\\s]?by|前置切片|前置依赖|依赖切片|阻塞于|阻塞)'
+    const BLOCKED_BY_HEADING_RE = new RegExp(`^\\s{0,3}#{1,6}\\s*[*_]*\\s*${BLOCKED_BY_LABEL}(?=\\s*$|[\\s:：*_(（【|—-、])`, 'i')
+    const BLOCKED_BY_INLINE_RE = new RegExp(`^\\s*(?:[-*+>]+\\s*|\\d+\\.\\s*)*(?:\\*\\*|__)?\\s*${BLOCKED_BY_LABEL}\\s*(?:\\*\\*|__)?\\s*[:：]`, 'i')
+    const SLICE_REF_RE = /\[slice\s*(\d+)\]|\bslice\s*(\d+)|\bslice[-_]\d+\b|\bs\d+\b|#\d+|\b[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9]+)+\b/gi
+
+    // to-issues/to-tickets 以 `[SliceN]` 前缀平级建单，coordination 里对应 sliceId 为 `sN`。
+    function sliceIdFromSliceTitle(title) {
+      const match = String(title || '').match(/^\s*\[\s*slice\s*(\d+)\s*\]/i)
+      return match ? `s${match[1]}` : ''
+    }
+
+    // 描述中的 Blocked by 通常引用兄弟工单（编号或链接）。能映射到已加载
+    // 工单时换算成它的 [SliceN] -> sN；映射不上时保留原文，交由人工在表单里改。
+    function buildSliceSerialResolver(items) {
+      const list = Array.isArray(items) ? items : []
+      return (rawRef) => {
+        const token = String(rawRef || '').trim().replace(/^#/, '')
+        if (!token) return ''
+        const found = list.find(item => String(item?.serialNumber || '').trim().replace(/^#/, '') === token)
+        return found ? sliceIdFromSliceTitle(found.title || found.subject) : ''
+      }
+    }
+
+    function blockedByRefsFromDescription(rawDescription, formatType, resolveSerialRef) {
+      const normalized = normalizeRichDescription(rawDescription, formatType)
+      const lines = String(normalized.description || '').split(/\r?\n/)
+      const fragments = []
+      for (let index = 0; index < lines.length; index += 1) {
+        const line = lines[index]
+        const inline = line.match(BLOCKED_BY_INLINE_RE)
+        if (inline) {
+          fragments.push(line.slice(inline[0].length))
+          continue
+        }
+        if (BLOCKED_BY_HEADING_RE.test(line)) {
+          const sameLine = line.replace(BLOCKED_BY_HEADING_RE, '').replace(/^[*_:\s：]+|[*_]+$/g, '')
+          if (sameLine.trim()) fragments.push(sameLine)
+          for (let cursor = index + 1; cursor < lines.length && !MARKDOWN_HEADING_RE.test(lines[cursor]); cursor += 1) {
+            fragments.push(lines[cursor])
+          }
+        }
+      }
+      const refs = []
+      const push = (value) => {
+        const cleaned = String(value || '').trim()
+        if (cleaned && !refs.includes(cleaned)) refs.push(cleaned)
+      }
+      for (const fragment of fragments) {
+        for (const match of fragment.matchAll(SLICE_REF_RE)) {
+          if (match[1] || match[2]) push(`s${match[1] || match[2]}`)
+          else if (/^(?:#\d+|[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9]+)+)$/.test(match[0])) {
+            const resolved = typeof resolveSerialRef === 'function' ? resolveSerialRef(match[0]) : ''
+            push(resolved || match[0])
+          } else push(match[0])
+        }
+      }
+      return refs
+    }
+
+    // 仅在 blockedByText 为空时从描述预填；coordination 真源与人工编辑优先。
+    function seedIntegrationFormFromDescription(form, { detail = null, issue = null, items = [] } = {}) {
+      const clean = defaultIntegrationForm(form)
+      if (clean.blockedByText.trim()) return clean
+      const description = detail?.description || issue?.description || ''
+      const formatType = detail?.formatType || issue?.formatType || null
+      const refs = blockedByRefsFromDescription(description, formatType, buildSliceSerialResolver(items))
+      return refs.length ? { ...clean, blockedByText: refs.join(', ') } : clean
+    }
+
+    // 云效终态驱动派工单收尾：阶段3=已自测/待验证、4=已完成/已关闭 → 已完成；5=已取消 → 已取消。
+    // 只尝试状态机允许的合法跳转，被拒绝时保持原状（例如研发中→已完成缺评审证据会被拦下）。
+    const TERMINAL_TICKET_DONE_NAMES = new Set([
+      '已自测', '已修复', '已验证', '已完成', '已关闭', '已解决',
+      'fixed', 'resolved', 'verified', 'done', 'closed', 'completed',
+    ])
+    const TERMINAL_TICKET_CANCELED_NAMES = new Set(['已取消', 'canceled', 'cancelled', 'not planned'])
+
+    function terminalTicketOrderStatus(detail, issue) {
+      const source = detail && typeof detail === 'object' ? detail : {}
+      const fallback = issue && typeof issue === 'object' ? issue : {}
+      const stageId = String(source.statusStageId || fallback.statusStageId || '').trim()
+      if (stageId === '5') return '已取消'
+      if (stageId === '3' || stageId === '4') return '已完成'
+      const name = String(
+        source.status?.name || source.status?.displayName || source.statusName
+        || fallback.status?.name || fallback.status?.displayName || fallback.statusName || '',
+      ).trim().toLowerCase()
+      if (TERMINAL_TICKET_CANCELED_NAMES.has(name)) return '已取消'
+      if (TERMINAL_TICKET_DONE_NAMES.has(name)) return '已完成'
+      return ''
+    }
+
+    async function reconcileOrderWithTerminalTicket(rpc, order, detail, issue, signal) {
+      if (!order || order.status === '已完成' || order.status === '已取消') return order
+      const target = terminalTicketOrderStatus(detail, issue)
+      if (!target || target === order.status) return order
+      try {
+        const saved = await callRpc(rpc, 'saveWorkflowOrder', {
+          order: { ...order, status: target },
+          transitionReason: `云效工单已到终态，派工单自动收尾为「${target}」`,
+        }, signal)
+        return saved?.order || order
+      } catch (_error) {
+        return order
+      }
+    }
+
+    function integrationFormFromCoordination(form, coordination) {
+      const clean = defaultIntegrationForm(form)
+      if (!coordination) return clean
+      const slice = (coordination.slices || []).find(item => item.sliceId === clean.sliceId)
+      return defaultIntegrationForm({
+        ...clean,
+        integrationBranch: coordination.integrationBranch || clean.integrationBranch,
+        integrationBaseBranch: coordination.integrationBaseBranch || 'origin/master',
+        triageRole: slice?.triageRole || clean.triageRole,
+        blockedByText: slice ? (slice.blockedBy || []).join(', ') : clean.blockedByText,
+        mergedSlicesText: (coordination.mergedSlices || []).join(', '),
+        frontierText: (coordination.frontier || []).join(', '),
+        circuitBreaker: coordination.circuitBreaker || null,
+        circuitBreakerText: coordination.circuitBreaker?.tripped
+          ? `已触发：${coordination.circuitBreaker.reason || '硬熔断'}`
+          : '未触发',
+        internalMergeAuthorization: coordination.internalMergeAuthorization || null,
+        internalMergeAuthorized: Boolean(coordination.internalMergeAuthorization?.authorized),
+        internalMergeScope: coordination.internalMergeAuthorization?.scope || '',
+      })
+    }
+
+    function deriveTaskModeSnapshot(previous, nextMode, items = []) {
+      if (previous.status !== 'confirm-prompt' || previous.submitting) return previous
+      const mode = nextMode === 'integration' ? 'integration' : 'direct'
+      let integration = defaultIntegrationForm(previous.integration)
+      let baseBranch = previous.baseBranch
+      if (mode === 'integration') {
+        integration = seedIntegrationFormFromDescription(integration, {
+          detail: previous.detail,
+          issue: previous.issue,
+          items,
+        })
+      }
+      if (mode === 'integration' && !integration.featureSlug) {
+        const rawSlug = String(previous.issue?.serialNumber || previous.issue?.id || 'feature')
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'feature'
+        integration = {
+          ...integration,
+          featureSlug: rawSlug,
+          integrationBranch: integration.integrationBranch || `feat/${rawSlug}-integration`,
+          sliceId: integration.sliceId
+            || sliceIdFromSliceTitle(previous.detail?.title || previous.issue?.title || previous.issue?.subject)
+            || 's1',
+          triageRole: integration.triageRole || 'ready-for-agent',
+        }
+        if (!baseBranch) baseBranch = integration.integrationBranch
+      }
+      return { ...previous, mode, baseBranch, integration, error: '' }
+    }
+
+    function taskPromptContextMatches(previous, snapshot) {
+      if (previous.status !== 'confirm-prompt' || previous.submitting || previous.mode !== snapshot.mode) return false
+      if (previous.issue?.id !== snapshot.issue?.id) return false
+      return snapshot.mode !== 'integration'
+        || previous.integration?.featureSlug === snapshot.integration?.featureSlug
+    }
+
+    function applyIntegrationTruth(previous, snapshot) {
+      if (!taskPromptContextMatches(previous, snapshot)) return previous
+      return { ...previous, integration: snapshot.integration, baseBranch: snapshot.baseBranch, error: '' }
+    }
+
+    function applyTaskPromptResult(previous, snapshot, rendered) {
+      if (!taskPromptContextMatches(previous, snapshot)) return previous
+      return {
+        ...previous,
+        integration: snapshot.integration,
+        baseBranch: snapshot.baseBranch,
+        promptDraft: rendered?.rendered || rendered?.prompt || previous.promptDraft,
+        workflowId: rendered?.workflowId || previous.workflowId,
+        promptSourcePath: rendered?.sourcePath || previous.promptSourcePath,
+      }
+    }
+
+    function buildTaskPromptRequest(snapshot, account, autoPrompt) {
+      const worktreeBranch = buildTaskWorktreeBranch(snapshot.issue)
+      const integration = snapshot.mode === 'integration'
+        ? buildIntegrationPayloadFromForm(snapshot.integration, worktreeBranch)
+        : null
+      return {
+        accountId: account.id,
+        platform: account.platform,
+        kind: snapshot.actionKind === 'continue' ? 'task-continue' : 'task-start',
+        mode: snapshot.mode,
+        baseBranch: snapshot.baseBranch || '',
+        worktreeBranch,
+        issue: snapshot.issue,
+        detail: snapshot.detail || null,
+        autoPrompt: normalizeAutoPromptConfig(autoPrompt),
+        ...(integration ? { integration } : {}),
+        ...(snapshot.workflowId ? { workflowId: snapshot.workflowId } : {}),
+        validateGate: false,
+      }
+    }
+
+    function createTaskSubmission({ cloneState, sendPrompt, catalogState, sessionModel, organizationId, platform }) {
+      const issue = cloneState.issue
+      const actionKind = cloneState.actionKind
+      const mode = cloneState.mode === 'integration' ? 'integration' : 'direct'
+      const worktreeBranch = buildTaskWorktreeBranch(issue)
+      const finalDraft = String(cloneState.promptDraft || '').trim()
+      const integrationPayload = mode === 'integration'
+        ? buildIntegrationPayloadFromForm(cloneState.integration, worktreeBranch)
+        : null
+      const validationError = mode === 'integration'
+        ? validateIntegrationFormClient(cloneState.integration, worktreeBranch)
+        : ''
+      if (validationError) return { error: validationError }
+      const baseBranch = String(cloneState.baseBranch || '').trim()
+      const effectiveBaseBranch = mode === 'integration'
+        ? (integrationPayload?.integrationBranch || baseBranch)
+        : baseBranch
+      return {
+        issue,
+        detail: cloneState.detail || null,
+        actionKind,
+        promptKind: actionKind === 'continue' ? 'task-continue' : 'task-start',
+        mode,
+        worktreeBranch,
+        baseBranch,
+        effectiveBaseBranch,
+        recordedBaseBranch: effectiveBaseBranch || 'origin/master',
+        finalDraft,
+        promptText: sendPrompt ? finalDraft : '',
+        sendPrompt: Boolean(sendPrompt),
+        workflowId: cloneState.workflowId || '',
+        promptSourcePath: cloneState.promptSourcePath || '',
+        integration: cloneState.integration,
+        integrationPayload,
+        modelSelection: resolveEffectiveModelSelection(
+          catalogState.status === 'ready' ? catalogState.catalog : null,
+          sessionModel,
+        ),
+        organizationId,
+        platform,
+        preStatus: resolvePreDispatchStatus(cloneState.workflowStatus),
+      }
+    }
+
+    function taskOrderInput(context) {
+      const { issue, detail } = context
+      return {
+        ...(context.workflowId ? { workflowId: context.workflowId } : {}),
+        mode: context.mode,
+        status: context.preStatus,
+        baseBranch: context.recordedBaseBranch,
+        target: {
+          kind: 'issue', platform: context.platform, id: issue.id,
+          serialNumber: issue.serialNumber || '', title: issue.title || issue.subject || '',
+          url: taskIssueUrl(context.platform, issue, detail),
+        },
+        workspace: { branch: context.worktreeBranch },
+        prompt: {
+          kind: context.promptKind, rendered: context.finalDraft,
+          sourcePath: context.promptSourcePath, confirmedAt: new Date().toISOString(),
+        },
+        ...(context.integrationPayload ? { integration: context.integrationPayload } : {}),
+      }
+    }
+
+    async function persistTaskSubmission(context, runtime) {
+      const { controller, rpc } = runtime
+      // 复用一致性核对必须先于任何 coordination / 派工单写入。失败时由
+      // handleTaskSubmissionError 只对已存在工单落盘「已阻塞」，不新建工单。
+      await callRpc(rpc, 'preflightTaskSubmission', {
+        workflowId: context.workflowId,
+        taskId: context.issue.id,
+        serialNumber: context.issue.serialNumber || '',
+        mode: context.mode,
+        baseBranch: context.effectiveBaseBranch || '',
+        worktreeBranch: context.worktreeBranch,
+        ...(context.integrationPayload ? { integration: context.integrationPayload } : {}),
+      }, controller.signal)
+      if (controller.signal.aborted) return null
+      const savedOrder = await callRpc(rpc, 'saveWorkflowOrder', {
+        order: taskOrderInput(context),
+        transitionReason: '人工确认派工单，准备施工环境',
+      }, controller.signal)
+      if (controller.signal.aborted) return null
+      const resolvedWorkflowId = savedOrder?.workflowId || context.workflowId
+      runtime.onPersisted(resolvedWorkflowId)
+      if (context.integrationPayload) {
+        const integration = context.integrationPayload
+        await callRpc(rpc, 'saveIntegrationCoordination', {
+          featureSlug: integration.featureSlug,
+          integrationBranch: integration.integrationBranch,
+          integrationBaseBranch: integration.integrationBaseBranch || 'origin/master',
+          slices: integration.slices,
+          internalMergeAuthorization: integration.internalMergeAuthorization,
+        }, controller.signal)
+        if (controller.signal.aborted) return null
+      }
+      const result = await callRpc(rpc, 'cloneRepos', {
+        accountId: runtime.account.id,
+        organizationId: context.organizationId,
+        issueId: context.issue.id,
+        worktreeBranch: context.worktreeBranch,
+        mode: context.mode,
+        ...(resolvedWorkflowId ? { workflowId: resolvedWorkflowId } : {}),
+        ...(context.effectiveBaseBranch ? { baseBranch: context.effectiveBaseBranch } : {}),
+        ...(context.integrationPayload ? { integration: context.integrationPayload } : {}),
+      }, controller.signal)
+      return controller.signal.aborted ? null : { savedOrder, resolvedWorkflowId, result }
+    }
+
+    function taskResultState(context, status, overrides = {}) {
+      return {
+        status,
+        issue: context.issue,
+        detail: context.detail,
+        actionKind: context.actionKind,
+        mode: context.mode,
+        baseBranch: context.baseBranch,
+        integration: context.integration,
+        workflowId: context.resolvedWorkflowId || context.workflowId,
+        workflowStatus: '待派发',
+        promptSourcePath: context.promptSourcePath,
+        baseDir: '',
+        results: [],
+        workspaceId: '',
+        promptDraft: '',
+        error: '',
+        submitting: false,
+        ...overrides,
+      }
+    }
+
+    function taskFailureMessage(failedRepos, t) {
+      const messages = failedRepos.map((item) => {
+        const reason = String(item.error || '').trim()
+        const label = item.name || item.path || ''
+        return reason && failedRepos.length > 1 && label ? `${label}: ${reason}` : reason
+      }).filter(Boolean)
+      return messages.join('\n') || t('clonePartialFailure')
+    }
+
+    async function handleTaskFailure(context, runtime, persisted) {
+      const { result, resolvedWorkflowId } = persisted
+      const results = persisted.result.results
+      const failedRepos = results.filter(item => item.status === 'failed')
+      const message = taskFailureMessage(failedRepos, runtime.t)
+      runtime.clearController()
+      await persistExistingWorkflowBlocked(
+        runtime.rpc,
+        resolvedWorkflowId,
+        `环境准备阻塞：${message}`,
+      ).catch(() => null)
+      runtime.setCloneState(previous => ({
+        ...previous,
+        ...taskResultState(context, 'confirm-prompt', {
+          workflowId: resolvedWorkflowId,
+          workflowStatus: '已阻塞',
+          baseDir: result?.baseDir || '',
+          results,
+          error: message,
+          promptDraft: previous.promptDraft,
+        }),
+      }))
+    }
+
+    async function markTaskActive(context, runtime, persisted) {
+      const { readyRepos } = persisted
+      if (!context.sendPrompt || !context.promptText || !persisted.resolvedWorkflowId) return
+      const { savedOrder, resolvedWorkflowId } = persisted
+      await callRpc(runtime.rpc, 'saveWorkflowOrder', {
+        order: {
+          workflowId: resolvedWorkflowId,
+          mode: context.mode,
+          status: resolveActiveDispatchStatus(savedOrder?.status || context.preStatus, '研发中'),
+          baseBranch: readyRepos[0]?.baseBranch || context.recordedBaseBranch,
+          workspace: {
+            path: readyRepos[0]?.targetDir || '',
+            branch: readyRepos[0]?.branch || context.worktreeBranch,
+          },
+          prompt: {
+            kind: context.promptKind, rendered: context.finalDraft,
+            sourcePath: context.promptSourcePath, confirmedAt: new Date().toISOString(),
+          },
+        },
+        transitionReason: '环境就绪，已派发新会话进入研发中',
+      }, runtime.controller.signal).catch(() => null)
+    }
+
+    async function openTaskWorkspaces(context, runtime, readyRepos) {
+      let primaryWorkspace = null
+      for (const repo of readyRepos) {
+        if (runtime.controller.signal.aborted) return undefined
+        const created = await runtime.workspaces.create({ path: repo.targetDir })
+        if (!primaryWorkspace && created?.workspaceId) primaryWorkspace = created
+      }
+      return runtime.controller.signal.aborted ? undefined : primaryWorkspace
+    }
+
+    async function openTaskSubmission(context, runtime, input) {
+      const { persisted, readyRepos } = input
+      const { result, resolvedWorkflowId } = persisted
+      context.resolvedWorkflowId = resolvedWorkflowId
+      runtime.setCloneState(taskResultState(context, 'opening-workspace', {
+        baseDir: result?.baseDir || '', results: readyRepos, promptDraft: context.promptText,
+      }))
+      try {
+        const primaryWorkspace = await openTaskWorkspaces(context, runtime, readyRepos)
+        if (primaryWorkspace === undefined) return
+        await markTaskActive(context, runtime, { ...persisted, readyRepos })
+        await runtime.finalize({
+          controller: runtime.controller,
+          issue: context.issue,
+          actionKind: context.actionKind,
+          baseBranch: context.baseBranch,
+          baseDir: result?.baseDir || '',
+          results: persisted.result.results,
+          workspaceId: primaryWorkspace?.workspaceId || '',
+          sendPrompt: Boolean(context.sendPrompt && context.promptText),
+          promptText: context.promptText,
+          modelSelection: context.modelSelection,
+        })
+      } catch (error) {
+        if (runtime.controller.signal.aborted) return
+        runtime.clearController()
+        const detail = error instanceof Error ? error.message : String(error || '')
+        await persistExistingWorkflowBlocked(runtime.rpc, resolvedWorkflowId, `工作区或会话异常：${detail}`).catch(() => null)
+        runtime.setCloneState(taskResultState(context, 'done', {
+          workflowStatus: '已阻塞', baseDir: result?.baseDir || '', results: persisted.result.results,
+          promptDraft: context.promptText, error: `${runtime.t('cloneWorkspaceError')} ${detail}`.trim(),
+        }))
+      }
+    }
+
+    async function executeTaskSubmission(context, runtime) {
+      const persisted = await persistTaskSubmission(context, runtime)
+      if (!persisted) return
+      const { result, resolvedWorkflowId } = persisted
+      const results = Array.isArray(result?.results) ? result.results : []
+      context.resolvedWorkflowId = resolvedWorkflowId
+      if (result?.empty || results.length === 0) {
+        runtime.clearController()
+        runtime.setCloneState(taskResultState(context, 'empty', {
+          workflowId: resolvedWorkflowId, baseDir: result?.baseDir || '',
+        }))
+        return
+      }
+      const readyRepos = results.filter(
+        item => (item.status === 'cloned' || item.status === 'exists') && item.targetDir,
+      )
+      if (results.some(item => item.status === 'failed') || readyRepos.length === 0) {
+        await handleTaskFailure(context, runtime, { ...persisted, result: { ...result, results } })
+        return
+      }
+      await openTaskSubmission(context, runtime, {
+        persisted: { ...persisted, result: { ...result, results } },
+        readyRepos,
+      })
+    }
+
+    async function handleTaskSubmissionError(runtime, workflowId, error) {
+      if (runtime.controller.signal.aborted) return
+      runtime.clearController()
+      const message = error?.code === 'host-not-loaded'
+        ? runtime.t('hostNotLoaded')
+        : (error.message || runtime.t('cloneError'))
+      await persistExistingWorkflowBlocked(runtime.rpc, workflowId, `环境准备异常：${message}`).catch(() => null)
+      runtime.setCloneState(previous => ({
+        ...previous,
+        status: 'confirm-prompt', submitting: false,
+        workflowId: workflowId || previous.workflowId,
+        workflowStatus: workflowId ? '已阻塞' : previous.workflowStatus,
+        error: message,
+      }))
+    }
+
+    function parseCsvTokens(text) {
+      return [...new Set(String(text || '').split(/[,，\s]+/).map(item => item.trim()).filter(Boolean))]
+    }
+
+    function buildIntegrationPayloadFromForm(form, sliceBranch) {
+      const clean = defaultIntegrationForm(form)
+      const blockedBy = parseCsvTokens(clean.blockedByText)
+      // 只提交用户明确编辑的切片。前置切片仅作为依赖引用出现，交给服务端
+      // coordination 真源维护；不得在这里生成空 blockedBy 覆盖磁盘依赖图。
+      const slices = clean.sliceId
+        ? [{ sliceId: clean.sliceId, branch: sliceBranch, triageRole: clean.triageRole, blockedBy }]
+        : []
+      return {
+        featureSlug: clean.featureSlug,
+        integrationBranch: clean.integrationBranch,
+        integrationBaseBranch: clean.integrationBaseBranch || 'origin/master',
+        sliceId: clean.sliceId,
+        sliceBranch,
+        triageRole: clean.triageRole,
+        blockedBy,
+        slices,
+        internalMergeAuthorized: clean.internalMergeAuthorized,
+        internalMergeScope: clean.internalMergeScope || (clean.internalMergeAuthorized ? '本 Spec 内部 slice 合入' : 'none'),
+        internalMergeAuthorization: {
+          authorized: clean.internalMergeAuthorized,
+          scope: clean.internalMergeScope || (clean.internalMergeAuthorized ? '本 Spec 内部 slice 合入' : 'none'),
+          authorizedAt: clean.internalMergeAuthorized ? new Date().toISOString() : '',
+          note: 'dashboard 不执行内部 merge，仅记录人工授权供 merger 使用',
+        },
+      }
+    }
+
+    function validateIntegrationFormClient(form, sliceBranch) {
+      const clean = defaultIntegrationForm(form)
+      if (!clean.featureSlug) return 'integration 模式必须填写 Feature Slug。'
+      if (!clean.integrationBranch) return 'integration 模式必须填写 Integration 分支。'
+      if (['master', 'main', 'test', 'origin/master', 'origin/main', 'origin/test'].includes(clean.integrationBranch.toLowerCase())) {
+        return `Integration 分支名称无效：${clean.integrationBranch}`
+      }
+      if (!clean.sliceId) return 'integration 模式必须填写当前 Slice ID。'
+      if (clean.triageRole !== 'ready-for-agent') {
+        return `切片 ${clean.sliceId} 的 triage 状态为「${clean.triageRole}」，仅 ready-for-agent 切片允许开工。`
+      }
+      if (sliceBranch && ['master', 'main', 'test'].includes(sliceBranch.toLowerCase())) {
+        return `slice 分支禁止指向发布分支：${sliceBranch}`
+      }
+      const merged = new Set(parseCsvTokens(clean.mergedSlicesText))
+      const waiting = parseCsvTokens(clean.blockedByText).filter(dep => !merged.has(dep))
+      if (waiting.length > 0) {
+        return `切片 ${clean.sliceId} 不在当前 frontier，仍有未合入的前置阻塞切片：${waiting.join(', ')}。`
+      }
+      return ''
+    }

@@ -3,215 +3,34 @@ import { chmod, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/pro
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import {
+  FORBIDDEN_SLICE_BRANCHES,
+  sanitizeDirSegment,
+  sanitizeRepoRelativePath,
+  isExpException,
+  isSafeCloneUrl,
+  isSshUrl,
+  shouldSupplyTokenForUrl,
+  normalizeCloneIdentity,
+  sanitizeBranch,
+  sameBranchName,
+  normalizeBaseBranch,
+  encodeWorktreePathSegment,
+  parseWorktreeList,
+  redactSecret,
+  formatGitError,
+} from './clone-utils.js'
+
+export { sanitizeRepoRelativePath, isExpException, sameBranchName, normalizeBaseBranch }
 
 const execFileAsync = promisify(execFileCb)
 const CLONE_TIMEOUT_MS = 5 * 60 * 1000
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024
-const FORBIDDEN_SLICE_BRANCHES = new Set(['master', 'main', 'test'])
 
 export function defaultProjectBaseDir() {
   return path.join(os.homedir(), 'project')
 }
 
-function sanitizeDirSegment(value) {
-  if (typeof value !== 'string') return ''
-  const cleaned = value.trim().replace(/\.git$/i, '')
-  if (!cleaned || cleaned === '.' || cleaned === '..') return ''
-  if (/[\\/\0\r\n]/.test(cleaned) || cleaned.startsWith('-')) return ''
-  return cleaned
-}
-
-/**
- * Allows either a single safe directory segment (e.g. `app-repo`) or a safe
- * relative path under `exp/` (e.g. `exp/dsh-plugin/dsh-dev-dashboard`).
- */
-export function sanitizeRepoRelativePath(value) {
-  if (typeof value !== 'string') return ''
-  const raw = value.trim().replace(/\.git$/i, '')
-  if (!raw || /[\0\r\n]/.test(raw) || raw.startsWith('/') || raw.startsWith('\\') || /^[A-Za-z]:/.test(raw)) {
-    return ''
-  }
-  const normalized = raw.replace(/\\/g, '/')
-  const segments = normalized.split('/')
-  if (segments.length === 1) return sanitizeDirSegment(segments[0])
-  if (segments[0].toLowerCase() !== 'exp') return ''
-  const cleaned = []
-  for (const seg of segments) {
-    const safe = sanitizeDirSegment(seg)
-    if (!safe) return ''
-    cleaned.push(safe)
-  }
-  return cleaned.join('/')
-}
-
-export function isExpException({
-  repo = null,
-  repoPath = '',
-  targetDir = '',
-  baseDir = '',
-  branch = '',
-  worktreeBranch = '',
-} = {}) {
-  if (repo?.isExp === true) return true
-  const normBranch = String(branch || '').trim().toLowerCase()
-  const normWorktreeBranch = String(worktreeBranch || '').trim().toLowerCase()
-  if (normBranch.startsWith('exp/') || normWorktreeBranch.startsWith('exp/')) return true
-
-  const normRepoPath = String(repoPath || repo?.path || '').trim().replace(/\\/g, '/').toLowerCase()
-  if (normRepoPath === 'exp' || normRepoPath.startsWith('exp/')) return true
-
-  if (targetDir && baseDir) {
-    const rel = path.relative(path.resolve(baseDir), path.resolve(targetDir)).replace(/\\/g, '/').toLowerCase()
-    if (rel === 'exp' || rel.startsWith('exp/')) return true
-  }
-  return false
-}
-
-function isSafeCloneUrl(value) {
-  if (typeof value !== 'string') return false
-  const trimmed = value.trim()
-  if (!trimmed || /[\s\r\n\0]/.test(trimmed) || trimmed.startsWith('-')) return false
-  if (/^(https?|ssh):\/\/.+/i.test(trimmed)) {
-    try {
-      const parsed = new URL(trimmed)
-      return Boolean(parsed.hostname)
-    } catch {
-      return false
-    }
-  }
-  return /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[^\s]+$/.test(trimmed)
-}
-
-function isSshUrl(value) {
-  const trimmed = String(value || '').trim()
-  return /^ssh:\/\//i.test(trimmed) || /^[A-Za-z0-9._-]+@/.test(trimmed)
-}
-
-function shouldSupplyTokenForUrl(value, platform = '') {
-  if (!/^https?:\/\//i.test(String(value || '').trim())) return false
-  try {
-    const host = new URL(value.trim()).hostname.toLowerCase()
-    const isCodeupHost = host === 'codeup.aliyun.com' || host.endsWith('.aliyun.com') || host.endsWith('.aliyuncs.com')
-    const isGitHubHost = host === 'github.com'
-    if (platform === 'codeup') return isCodeupHost
-    if (platform === 'github') return isGitHubHost
-    return isCodeupHost || isGitHubHost
-  } catch {
-    return false
-  }
-}
-
-function normalizeCloneIdentity(rawUrl) {
-  const trimmed = String(rawUrl || '').trim()
-  if (!trimmed) return ''
-  const scpMatch = /^[A-Za-z0-9._-]+@([A-Za-z0-9._-]+):(.+)$/.exec(trimmed)
-  if (scpMatch) {
-    const host = scpMatch[1].toLowerCase()
-    const repoPath = scpMatch[2].replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '').toLowerCase()
-    return `${host}/${repoPath}`
-  }
-  try {
-    const parsed = new URL(trimmed)
-    const host = parsed.hostname.toLowerCase()
-    const repoPath = parsed.pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '').toLowerCase()
-    return `${host}/${repoPath}`
-  } catch {
-    return trimmed.replace(/\.git$/i, '').toLowerCase()
-  }
-}
-
-function sanitizeBranch(value) {
-  if (typeof value !== 'string') return ''
-  const trimmed = value.trim()
-  if (!trimmed || trimmed === '.' || trimmed === '..' || trimmed === '@') return ''
-  if (trimmed.startsWith('-') || trimmed.startsWith('/') || trimmed.endsWith('/') || trimmed.endsWith('.')) return ''
-  if (/[\x00-\x20\x7f ~^:?*[\]\\]/.test(trimmed) || trimmed.includes('..') || trimmed.includes('@{')) return ''
-  if (trimmed.split('/').some(part => !part || part.startsWith('.') || part.endsWith('.lock'))) return ''
-  return trimmed
-}
-
-export function normalizeBaseBranch(value) {
-  if (typeof value !== 'string') return ''
-  let trimmed = value.trim()
-  if (!trimmed) return ''
-  if (trimmed.startsWith('refs/remotes/origin/')) {
-    trimmed = trimmed.slice('refs/remotes/origin/'.length)
-  } else if (trimmed.startsWith('refs/heads/')) {
-    trimmed = trimmed.slice('refs/heads/'.length)
-  } else if (trimmed.startsWith('origin/')) {
-    trimmed = trimmed.slice('origin/'.length)
-  }
-  return sanitizeBranch(trimmed)
-}
-
-/**
- * Convert a branch name into one stable, Windows-safe directory segment
- * following the workspace convention (`/` -> `-`, e.g. `feat/EWUX-3804` -> `feat-EWUX-3804`).
- */
-function encodeWorktreePathSegment(value) {
-  const input = String(value || '')
-  if (!input) return ''
-  let encoded = ''
-  for (const byte of Buffer.from(input, 'utf8')) {
-    const char = String.fromCharCode(byte)
-    if (char === '/') {
-      encoded += '-'
-      continue
-    }
-    const safe = (byte >= 0x30 && byte <= 0x39)
-      || (byte >= 0x41 && byte <= 0x5a)
-      || (byte >= 0x61 && byte <= 0x7a)
-      || char === '.'
-      || char === '_'
-      || char === '-'
-    encoded += safe ? char : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`
-  }
-  if (!encoded || encoded === '.' || encoded === '..') return ''
-  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(encoded)) {
-    const first = encoded.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')
-    return `%${first}${encoded.slice(1)}`
-  }
-  return encoded
-}
-
-function parseWorktreeList(output) {
-  const entries = []
-  let current = null
-  const flush = () => {
-    if (current?.dir) entries.push(current)
-    current = null
-  }
-  for (const line of String(output || '').split(/\r?\n/)) {
-    if (!line) {
-      flush()
-      continue
-    }
-    if (line.startsWith('worktree ')) {
-      flush()
-      current = { dir: line.slice('worktree '.length), head: '', branch: '' }
-      continue
-    }
-    if (!current) continue
-    if (line.startsWith('HEAD ')) current.head = line.slice('HEAD '.length)
-    if (line.startsWith('branch ')) current.branch = line.slice('branch '.length)
-  }
-  flush()
-  return entries
-}
-
-function redactSecret(text, token) {
-  const raw = String(text || '').trim()
-  if (!raw) return ''
-  return token ? raw.replaceAll(token, '[redacted]') : raw
-}
-
-function formatGitError(error, token) {
-  const stderr = redactSecret(error?.stderr, token)
-  const message = redactSecret(error?.message, token)
-  const source = stderr || message || 'git clone 执行失败。'
-  const lines = source.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-  return lines.slice(-3).join(' ') || 'git clone 执行失败。'
-}
 
 export function createCloneService({
   execFile = execFileAsync,
@@ -494,7 +313,7 @@ export function createCloneService({
   async function checkoutExpExistingBranch({ mainDir, targetBranch, verifyReuse, signal }) {
     const checkReuse = () => runReuseCheck(verifyReuse, { branch: targetBranch, targetDir: mainDir, reused: true })
     const activeBranch = await currentBranch(mainDir, signal)
-    if (activeBranch === targetBranch) {
+    if (sameBranchName(activeBranch, targetBranch)) {
       const reuseCheck = await checkReuse()
       if (!reuseCheck.ok) return { ready: false, error: reuseCheck.error }
       return { ready: true, targetDir: mainDir, branch: targetBranch, reused: true, created: false, startPoint: null }
@@ -688,7 +507,7 @@ export function createCloneService({
       const listResult = await runGit(['-C', mainDir, 'worktree', 'list', '--porcelain'], { signal })
       const worktrees = parseWorktreeList(listResult?.stdout)
       const taskRef = `refs/heads/${taskBranch}`
-      const existingEntry = worktrees.find(entry => entry.branch === taskRef)
+      const existingEntry = worktrees.find(entry => sameBranchName(entry.branch, taskRef))
       if (existingEntry?.dir) {
         if (sameLocalPath(existingEntry.dir, mainDir)) {
           return {
@@ -723,7 +542,7 @@ export function createCloneService({
       const targetState = await inspectExistingTarget(worktreeDir, candidateUrls, signal)
       if (targetState.state === 'exists') {
         const branch = await currentBranch(worktreeDir, signal)
-        if (branch === taskBranch) {
+        if (sameBranchName(branch, taskBranch)) {
           const cleanWt = await ensureCleanWorkingTree(worktreeDir, '已有任务 worktree', signal, token)
           if (!cleanWt.clean) return { ready: false, error: cleanWt.error }
           const reuseCheck = await runReuseCheck(verifyReuse, {
@@ -881,7 +700,7 @@ export function createCloneService({
     if (!intBranch || FORBIDDEN_SLICE_BRANCHES.has(intBranch.toLowerCase())) {
       return failure(`integration 分支名称无效：${integration?.integrationBranch || '空'}`)
     }
-    if (!sliceBranch || FORBIDDEN_SLICE_BRANCHES.has(sliceBranch.toLowerCase()) || sliceBranch === intBranch) {
+    if (!sliceBranch || FORBIDDEN_SLICE_BRANCHES.has(sliceBranch.toLowerCase()) || sameBranchName(sliceBranch, intBranch)) {
       return failure(`slice 分支名称无效或与 integration/发布分支冲突：${sliceBranch || '空'}`)
     }
     const intWorktreeDir = taskWorktreeDir(dirName, intBranch)

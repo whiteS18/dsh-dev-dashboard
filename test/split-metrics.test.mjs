@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 
 const LIMIT = 50
 
@@ -106,19 +106,32 @@ const cloneFunctions = [
   'createDetachedReviewWorktree',
 ]
 
-async function assertMeasurements(file, names) {
-  const lines = (await readFile(new URL(`../src/${file}`, import.meta.url), 'utf8')).split(/\r?\n/)
+// src/client.js is only the assembly shell — the measured functions live in
+// the src/client/*.js fragments it includes, so scan all of them (plus the
+// shell itself, which also hosts the factory tail).
+async function sourceLinesFor(files) {
+  const buffers = await Promise.all(
+    files.map(file => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8')),
+  )
+  return buffers.join('\n').split(/\r?\n/)
+}
+
+async function assertMeasurements(files, names, label) {
+  const lines = await sourceLinesFor(files)
   for (const name of names) {
     const { lineCount, paramCount } = measureFunction(lines, name)
-    assert.ok(lineCount <= LIMIT, `${file}:${name} is ${lineCount} lines (limit ${LIMIT})`)
-    assert.ok(paramCount <= 3, `${file}:${name} has ${paramCount} positional parameters (limit 3)`)
+    assert.ok(lineCount <= LIMIT, `${label}:${name} is ${lineCount} lines (limit ${LIMIT})`)
+    assert.ok(paramCount <= 3, `${label}:${name} has ${paramCount} positional parameters (limit 3)`)
   }
 }
 
 test('R1 client splits keep every touched and new function within 50 lines and 3 positional parameters', async () => {
-  await assertMeasurements('client.js', clientFunctions)
+  const fragments = (await readdir(new URL('../src/client', import.meta.url)))
+    .filter(file => file.endsWith('.js'))
+    .sort()
+  await assertMeasurements(['client.js', ...fragments.map(f => `client/${f}`)], clientFunctions, 'client.js')
 })
 
 test('R1 clone splits keep every touched and new function within 50 lines and 3 positional parameters', async () => {
-  await assertMeasurements('clone.js', cloneFunctions)
+  await assertMeasurements(['clone.js', 'clone-utils.js'], cloneFunctions, 'clone.js')
 })

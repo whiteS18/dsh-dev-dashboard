@@ -7,3 +7,4 @@ aux
 prn
 com[0-9]
 lpt[0-9]
+.openidea/

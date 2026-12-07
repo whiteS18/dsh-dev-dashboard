@@ -1,0 +1,1817 @@
+// Bundle fragment of src/client.js — concatenated into dist/client.js by
+// build.mjs at an /* include: */ marker. Lives inside the module factory scope:
+// no imports/exports here; shared helpers come from sibling fragments.
+
+    function DetailRow({ label, value }) {
+      return h('div', { className: `${CN}__detailRow` },
+        h('dt', null, label),
+        h('dd', null, value || '—'),
+      )
+    }
+
+    function IssueDetailPane({ t, rpc, platform, accountId, organizationId, issue, onOpenReviewHandoff }) {
+      const [state, setState] = React.useState({ status: 'loading', detail: null, error: '' })
+      const [copiedLink, setCopiedLink] = React.useState('')
+      const issueId = issue?.id || ''
+
+      React.useEffect(() => {
+        if (!issueId) {
+          setState({ status: 'idle', detail: null, error: '' })
+          return
+        }
+        const controller = new AbortController()
+        setState({ status: 'loading', detail: null, error: '' })
+        void callRpc(rpc, 'detail', {
+          accountId, organizationId, issueId,
+        }, controller.signal).then(detail => {
+          setState({ status: 'ready', detail, error: '' })
+        }).catch(error => {
+          if (controller.signal.aborted) return
+          const message = error?.code === 'host-not-loaded'
+            ? t('hostNotLoaded')
+            : `${t('detailError')} ${error.message || ''}`.trim()
+          setState({ status: 'error', detail: null, error: message })
+        })
+        return () => { controller.abort() }
+      }, [rpc, accountId, organizationId, issueId, t])
+
+      if (!issue) {
+        return h('div', { className: `${CN}__detailEmpty` }, t('selectIssuePrompt'))
+      }
+
+      const detail = state.detail || issue
+      const statusName = detail.status?.name || detail.status?.displayName || detail.statusName || '—'
+      const statusClass = workitemStageMeta({ statusStageId: detail.statusStageId || issue.statusStageId }).badgeClass
+      const relations = Array.isArray(issue.relations) ? issue.relations : []
+      const typeBadge = workitemTypeBadge(t, detail) || workitemTypeBadge(t, issue)
+      const fields = state.detail?.customFieldValues ?? []
+      const labels = Array.isArray(detail.labels) ? detail.labels : []
+      const externalLink = issueExternalLink(t, platform, issue, detail)
+      const linkAddress = externalLink?.href || ''
+      const linkCopied = Boolean(linkAddress) && copiedLink === linkAddress
+      const onCopyLink = () => {
+        if (!linkAddress) return
+        void copyText(linkAddress).then(() => {
+          setCopiedLink(linkAddress)
+          setTimeout(() => setCopiedLink(current => (current === linkAddress ? '' : current)), 1600)
+        }).catch(() => {})
+      }
+
+      return h('div', { className: `${CN}__detailScroll` },
+        h('div', { className: `${CN}__detailHeader` },
+          h('div', { className: `${CN}__detailHeaderMeta` },
+            h('span', { className: `${CN}__issueSerial` }, detail.serialNumber || issue.serialNumber || issue.id),
+            typeBadge && h('span', { className: `${CN}__issueBadge ${typeBadge.className}`.trim() }, typeBadge.label),
+            h('span', { className: `${CN}__issueBadge ${statusClass}`.trim() }, statusName),
+            relations.includes('assigned') && h('span', { className: `${CN}__issueBadge ${CN}__issueBadgeRelation` }, t('relationAssigned')),
+            relations.includes('participant') && h('span', { className: `${CN}__issueBadge ${CN}__issueBadgeRelation` }, t('relationParticipant')),
+          ),
+          h('div', { className: `${CN}__detailHeaderActions` },
+            externalLink && h('a', {
+              className: `${CN}__openLink`, href: externalLink.href, target: '_blank',
+              rel: 'noopener noreferrer',
+            }, externalLink.label, h(ExternalIcon)),
+            typeof onOpenReviewHandoff === 'function' && h('button', {
+              type: 'button',
+              className: `${CN}__button`,
+              'data-action': 'review-handoff',
+              onClick: () => onOpenReviewHandoff(issue, detail),
+            }, t('reviewHandoffAction')),
+            h('button', {
+              type: 'button',
+              className: `${CN}__button`,
+              'data-action': 'copy-issue-link',
+              disabled: !linkAddress,
+              onClick: onCopyLink,
+            }, h(CopyIcon), linkCopied ? t('copied') : t('issueCopyLink')),
+          ),
+        ),
+        h('h3', { className: `${CN}__detailTitle` }, detail.title || detail.subject || issue.title || issue.id),
+        state.status === 'loading' && h('p', { className: `${CN}__status`, role: 'status' }, t('detailLoading')),
+        state.status === 'error' && h('p', { className: `${CN}__error`, role: 'alert' }, state.error),
+        state.status === 'ready' && h('div', { className: `${CN}__detailBody` },
+          h('dl', { className: `${CN}__detailGrid` },
+            h(DetailRow, { label: platform === 'github' ? t('repository') : t('project'), value: detail.space?.name || issue.space?.name }),
+            h(DetailRow, { label: t('type'), value: detail.workitemType?.name || detail.categoryId }),
+            h(DetailRow, { label: t('status'), value: statusName }),
+            h(DetailRow, { label: t('assignedTo'), value: detail.assignedTo?.name }),
+            h(DetailRow, { label: t('participants'), value: displayNames(detail.participants) }),
+            h(DetailRow, { label: t('creator'), value: detail.creator?.name }),
+            labels.length > 0 && h(DetailRow, { label: t('labels'), value: displayNames(labels) }),
+            h(DetailRow, { label: t('createdAt'), value: formatDate(detail.gmtCreate) }),
+            h(DetailRow, { label: t('updatedAt'), value: formatDate(detail.gmtModified) }),
+          ),
+          h('section', { className: `${CN}__descriptionSection`, 'aria-label': t('description') },
+            h('h4', null, t('description')),
+            h(MarkdownDescription, { t, detail }),
+          ),
+          fields.length > 0 && h('section', { className: `${CN}__customFields`, 'aria-label': t('otherFields') },
+            h('h4', null, t('otherFields')),
+            h('dl', { className: `${CN}__detailGrid` }, fields.map((field, index) =>
+              h(DetailRow, {
+                key: field.id || field.fieldId || `${field.name || field.fieldName}-${index}`,
+                label: field.name || field.fieldName || field.id || field.fieldId,
+                value: displayFieldValue(field),
+              }))),
+          ),
+        ),
+      )
+    }
+
+    function IssueListItem({ t, issue, selected, cloning, onSelect, onStartOrContinue }) {
+      const statusName = issue.status?.name || issue.status?.displayName || issue.statusName || '—'
+      const relations = Array.isArray(issue.relations) ? issue.relations : []
+      const typeBadge = workitemTypeBadge(t, issue)
+      const { action: actionKind, badgeClass: statusClass } = workitemStageMeta(issue)
+
+      return h('div', {
+        role: 'button',
+        tabIndex: 0,
+        className: `${CN}__issueItem ${selected ? 'is-selected' : ''}`.trim(),
+        'aria-current': selected ? 'true' : undefined,
+        onClick: onSelect,
+        onKeyDown: (event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            onSelect()
+          }
+        },
+      },
+      h('div', { className: `${CN}__issueTopRow` },
+        h('div', { className: `${CN}__issueTitle`, title: issue.title || issue.subject || issue.id },
+          issue.title || issue.subject || issue.id),
+        h('span', { className: `${CN}__issueSerial` }, issue.serialNumber || issue.id),
+      ),
+      h('div', { className: `${CN}__issueBottomRow` },
+        h('div', { className: `${CN}__issueInfoCol` },
+          h('div', { className: `${CN}__issueBadges` },
+            typeBadge && h('span', {
+              className: `${CN}__issueBadge ${typeBadge.className}`.trim(),
+              'data-workitem-kind': typeBadge.kind || undefined,
+            }, typeBadge.label),
+            h('span', { className: `${CN}__issueBadge ${statusClass}`.trim() }, statusName),
+            relations.includes('assigned') && h('span', { className: `${CN}__issueBadge ${CN}__issueBadgeRelation` }, t('relationAssigned')),
+            relations.includes('participant') && h('span', { className: `${CN}__issueBadge ${CN}__issueBadgeRelation` }, t('relationParticipant')),
+          ),
+          h('div', { className: `${CN}__issueMeta` },
+            h('span', null, issue.project?.name || issue.space?.name || '—'),
+            h('span', null, formatDate(issue.gmtModified)),
+          ),
+        ),
+        actionKind && h('button', {
+          type: 'button',
+          className: `${CN}__taskActionBtn ${actionKind === 'start' ? `${CN}__taskActionStart` : `${CN}__taskActionContinue`}`,
+          'data-action': actionKind,
+          disabled: Boolean(cloning),
+          onClick: (event) => {
+            event.stopPropagation()
+            onSelect()
+            onStartOrContinue?.(issue, actionKind)
+          },
+        }, actionKind === 'start' ? t('actionStart') : t('actionContinue')),
+      ))
+    }
+
+    function cloneResultBadge(t, item) {
+      if (item?.worktree && item?.worktreeCreated) return { label: t('cloneStatusWorktreeCreated'), className: `${CN}__issueBadgeDone` }
+      if (item?.worktree && item?.worktreeReused) return { label: t('cloneStatusWorktreeReused'), className: `${CN}__issueBadgeActive` }
+      if (item?.status === 'cloned') return { label: t('cloneStatusCloned'), className: `${CN}__issueBadgeDone` }
+      if (item?.status === 'exists') return { label: t('cloneStatusExists'), className: `${CN}__issueBadgeActive` }
+      return { label: t('cloneStatusFailed'), className: `${CN}__issueBadgeTypeBug` }
+    }
+
+    function reviewHandoffDerived(reviewState) {
+      const issue = reviewState.issue || {}
+      const detail = reviewState.detail || issue
+      const order = reviewState.order || null
+      const packet = reviewState.packet || order?.review?.packet || null
+      const topology = reviewState.topology === 'dual-bot' ? 'dual-bot' : 'single-agent'
+      const workflowId = order?.workflowId || reviewState.workflowId || ''
+      return {
+        issue,
+        detail,
+        order,
+        packet,
+        fixedPrompt: reviewState.fixedPrompt || '',
+        dualBotRequest: reviewState.dualBotRequest || '',
+        topology,
+        workflowId,
+        currentStatus: reviewState.statusText || order?.status || '',
+        canGenerate: Boolean(workflowId && order && !reviewState.busy),
+      }
+    }
+
+    function reviewHandoffTitle(t, issue) {
+      return issue.serialNumber
+        ? `${t('reviewHandoffTitle')} · ${issue.serialNumber}`
+        : t('reviewHandoffTitle')
+    }
+
+    function generateReviewHandoff({ rpc, reviewState, workflowId, topology, detail, issue, platform, order, canGenerate, onUpdate }) {
+      if (!canGenerate || !rpc) return
+      onUpdate({ busy: true, error: '', verifyResult: null })
+      void callRpc(rpc, 'prepareReviewHandoff', {
+        workflowId,
+        specRef: reviewState.specRef || '',
+        selfReportedVerification: reviewState.selfReportedVerification || '',
+        topology,
+        taskName: detail.title || detail.subject || issue.title || issue.serialNumber || issue.id || '',
+        taskUrl: taskIssueUrl(platform, issue, detail),
+      }).then((res) => {
+        onUpdate({
+          busy: false,
+          error: '',
+          order: res?.order || order,
+          packet: res?.packet || null,
+          fixedPrompt: res?.fixedPrompt || '',
+          dualBotRequest: res?.dualBotRequest || '',
+          statusText: res?.status || res?.order?.status || '待质量评审',
+        })
+      }).catch((err) => {
+        onUpdate({ busy: false, error: err?.message || '生成评审交接包失败。' })
+      })
+    }
+
+    function verifyReviewHandoff({ rpc, reviewState, workflowId, order, currentStatus, onUpdate }) {
+      if (!workflowId || !rpc || reviewState.busy || !String(reviewState.reportText || '').trim()) return
+      onUpdate({ busy: true, error: '' })
+      void callRpc(rpc, 'verifyReviewReport', {
+        workflowId,
+        reportText: String(reviewState.reportText || ''),
+      }).then((res) => {
+        onUpdate({
+          busy: false,
+          error: '',
+          order: res?.order || order,
+          statusText: res?.order?.status || currentStatus,
+          verifyResult: res?.verification || null,
+        })
+      }).catch((err) => {
+        onUpdate({ busy: false, error: err?.message || '校验评审报告失败。' })
+      })
+    }
+
+    function copyReviewHandoffPrompt({ topology, dualBotRequest, fixedPrompt, setCopied }) {
+      const text = topology === 'dual-bot' ? (dualBotRequest || fixedPrompt) : fixedPrompt
+      if (!text) return
+      void copyText(text).then(() => {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1600)
+      }).catch(() => {})
+    }
+
+    function buildReviewHandoffFooter({ t, order, canGenerate, onClose, onGenerate }) {
+      return [
+        h('button', {
+          key: 'close',
+          type: 'button',
+          className: `${CN}__button`,
+          onClick: onClose,
+        }, t('close')),
+        order && h('button', {
+          key: 'generate',
+          type: 'button',
+          className: `${CN}__button ${CN}__buttonPrimary`,
+          'data-action': 'generate-review-handoff',
+          disabled: !canGenerate,
+          onClick: onGenerate,
+        }, t('reviewGenerateBtn')),
+      ].filter(Boolean)
+    }
+
+    function renderReviewHandoffSummary({ t, order, packet, workflowId, currentStatus }) {
+      return h('div', { className: `${CN}__workflowPanel`, 'data-role': 'review-order-summary' },
+        h('div', { className: `${CN}__workflowMetaRow` },
+          h('span', { className: `${CN}__hint` }, `${t('workflowOrderLabel')}：${workflowId}`),
+          h('span', { className: `${CN}__issueBadge ${CN}__issueBadgeActive`, 'data-role': 'review-order-status' }, `${t('workflowStatusLabel')}：${currentStatus || order.status || '—'}`),
+        ),
+        h('p', { className: `${CN}__hint` },
+          `模式：${order.mode || 'direct'} · 分支：${packet?.reviewBranch || order.workspace?.branch || '—'} · 基线：${packet?.baseBranch || order.baseBranch || 'origin/master'}`),
+        order.workspace?.path && h('p', { className: `${CN}__clonePath` }, `工作目录：${packet?.reviewWorktree || order.workspace.path}`),
+      )
+    }
+
+    function renderReviewHandoffForm({ t, reviewState, topology, onUpdate }) {
+      return h('div', { className: `${CN}__reviewSection` },
+        h('div', { className: `${CN}__baseBranchRow` },
+          h('span', { className: `${CN}__modelPickerLabel` }, t('reviewTopologyLabel')),
+          h(NativeSelect, {
+            value: topology,
+            options: [
+              { value: 'single-agent', label: t('reviewTopologySingle') },
+              { value: 'dual-bot', label: t('reviewTopologyDual') },
+            ],
+            disabled: Boolean(reviewState.busy),
+            ariaLabel: t('reviewTopologyLabel'),
+            onChange: next => onUpdate({ topology: next === 'dual-bot' ? 'dual-bot' : 'single-agent' }),
+          }),
+        ),
+        h('div', { className: `${CN}__field` },
+          h('label', null, t('reviewSpecLabel')),
+          h('input', {
+            type: 'text',
+            className: `${CN}__searchInput`,
+            value: reviewState.specRef || '',
+            disabled: Boolean(reviewState.busy),
+            'data-role': 'review-spec-input',
+            placeholder: t('reviewSpecPlaceholder'),
+            onChange: e => onUpdate({ specRef: e.target.value }),
+          }),
+        ),
+        h('div', { className: `${CN}__field` },
+          h('label', null, t('reviewVerificationLabel')),
+          h('textarea', {
+            className: `${CN}__promptTextarea`,
+            rows: 3,
+            value: reviewState.selfReportedVerification || '',
+            disabled: Boolean(reviewState.busy),
+            'data-role': 'review-verification-input',
+            placeholder: t('reviewVerificationPlaceholder'),
+            onChange: e => onUpdate({ selfReportedVerification: e.target.value }),
+          }),
+        ),
+      )
+    }
+
+    function renderReviewHandoffPrompt({ t, fixedPrompt, dualBotRequest, topology, copied, onCopy }) {
+      return h('div', { className: `${CN}__reviewSection`, 'data-role': 'review-prompt-output' },
+        h('div', { className: `${CN}__workflowMetaRow` },
+          h('label', { className: `${CN}__promptEditorLabel` }, t('reviewPromptOutputLabel')),
+          h('button', {
+            type: 'button',
+            className: `${CN}__button ${CN}__buttonSm`,
+            'data-action': 'copy-review-prompt',
+            onClick: onCopy,
+          }, h(CopyIcon), copied ? t('copied') : t('reviewCopyPromptBtn')),
+        ),
+        h('textarea', {
+          className: `${CN}__promptTextarea`,
+          rows: 10,
+          readOnly: true,
+          value: fixedPrompt,
+          'data-role': 'review-fixed-prompt',
+        }),
+        topology === 'dual-bot' && dualBotRequest && h('div', { className: `${CN}__field` },
+          h('label', { className: `${CN}__promptEditorLabel` }, t('reviewDualRequestLabel')),
+          h('textarea', {
+            className: `${CN}__promptTextarea`,
+            rows: 8,
+            readOnly: true,
+            value: dualBotRequest,
+            'data-role': 'review-dual-request',
+          }),
+        ),
+      )
+    }
+
+    function renderReviewHandoffVerify({ t, reviewState, onUpdate, onVerify }) {
+      return h('div', { className: `${CN}__reviewSection`, 'data-role': 'review-verify-section' },
+        h('label', { className: `${CN}__promptEditorLabel` }, t('reviewVerifyTitle')),
+        h('textarea', {
+          className: `${CN}__promptTextarea`,
+          rows: 4,
+          value: reviewState.reportText || '',
+          disabled: Boolean(reviewState.busy),
+          'data-role': 'review-report-input',
+          placeholder: t('reviewVerifyPlaceholder'),
+          onChange: e => onUpdate({ reportText: e.target.value }),
+        }),
+        h('div', { className: `${CN}__formActions` },
+          h('button', {
+            type: 'button',
+            className: `${CN}__button`,
+            'data-action': 'verify-review-report',
+            disabled: Boolean(reviewState.busy) || !String(reviewState.reportText || '').trim(),
+            onClick: onVerify,
+          }, t('reviewVerifyBtn')),
+        ),
+        reviewState.verifyResult && h('p', {
+          className: reviewState.verifyResult.valid ? `${CN}__cloneSummary` : `${CN}__error`,
+          role: reviewState.verifyResult.valid ? 'status' : 'alert',
+          'data-role': 'review-verify-result',
+        }, reviewState.verifyResult.valid
+          ? `评审报告校验通过（结论：${reviewState.verifyResult.conclusion}，分支：${reviewState.verifyResult.reviewedBranch || '—'}，HEAD：${reviewState.verifyResult.reviewedHead || '—'}）`
+          : `评审报告无效（${reviewState.verifyResult.code}）：${reviewState.verifyResult.reason}`),
+      )
+    }
+
+    function ReviewHandoffModal({
+      t,
+      rpc,
+      platform,
+      reviewState,
+      onClose,
+      onUpdate,
+    }) {
+      const [copied, setCopied] = React.useState(false)
+      if (!reviewState?.open) return null
+      const { issue, detail, order, packet, fixedPrompt, dualBotRequest, topology, workflowId, currentStatus, canGenerate } = reviewHandoffDerived(reviewState)
+      const handleGenerate = () => generateReviewHandoff({ rpc, reviewState, workflowId, topology, detail, issue, platform, order, canGenerate, onUpdate })
+      const handleVerify = () => verifyReviewHandoff({ rpc, reviewState, workflowId, order, currentStatus, onUpdate })
+      const handleCopyPrompt = () => copyReviewHandoffPrompt({ topology, dualBotRequest, fixedPrompt, setCopied })
+      const footer = buildReviewHandoffFooter({ t, order, canGenerate, onClose, onGenerate: handleGenerate })
+      const title = reviewHandoffTitle(t, issue)
+
+      return h(DialogModal, {
+        open: true,
+        className: `${CN}__cloneModalConfirm ${CN}__reviewModal`,
+        title,
+        closeLabel: t('close'),
+        onClose,
+        footer,
+      },
+      h('div', { className: `${CN}__cloneModalBody` },
+        h('p', { className: `${CN}__warning`, role: 'note', 'data-role': 'review-isolation-notice' }, t('reviewHandoffIsolationNotice')),
+        reviewState.loading && h('p', { className: `${CN}__status`, role: 'status' }, t('detailLoading')),
+        reviewState.error && h('p', { className: `${CN}__error`, role: 'alert' }, reviewState.error),
+        !reviewState.loading && !order && h('p', { className: `${CN}__error`, role: 'alert', 'data-role': 'review-no-order' }, t('reviewHandoffNoOrder')),
+        order && renderReviewHandoffSummary({ t, order, packet, workflowId, currentStatus }),
+        order && renderReviewHandoffForm({ t, reviewState, topology, onUpdate }),
+        fixedPrompt && renderReviewHandoffPrompt({ t, fixedPrompt, dualBotRequest, topology, copied, onCopy: handleCopyPrompt }),
+        order && renderReviewHandoffVerify({ t, reviewState, onUpdate, onVerify: handleVerify }),
+      ))
+    }
+
+    function TaskCloneModal({
+      t,
+      platform,
+      cloneState,
+      onClose,
+      onRetry,
+      onPromptDraftChange,
+      onBaseBranchChange,
+      onModeChange,
+      onIntegrationChange,
+      onConfirmSend,
+      onSkipSend,
+      modelCatalogState,
+      sessionModel,
+      onSessionModelChange,
+    }) {
+      const open = cloneState.status !== 'idle'
+      if (!open) return null
+
+      const issue = cloneState.issue || {}
+      const issueLabel = issue.serialNumber || issue.id || ''
+      const actionTitle = cloneState.actionKind === 'continue'
+        ? t('cloneModalTitleContinue')
+        : t('cloneModalTitleStart')
+      const title = issueLabel ? `${actionTitle} · ${issueLabel}` : actionTitle
+      const results = Array.isArray(cloneState.results) ? cloneState.results : []
+      const hasFailure = results.some(item => item.status === 'failed')
+      const externalLink = issueExternalLink(t, platform, issue, issue)
+      const isPreparingPrompt = cloneState.status === 'preparing-prompt'
+      const isConfirmPrompt = cloneState.status === 'confirm-prompt'
+      const isSubmitting = Boolean(cloneState.submitting)
+      const promptDraft = typeof cloneState.promptDraft === 'string' ? cloneState.promptDraft : ''
+      const requestedBaseBranch = typeof cloneState.baseBranch === 'string' ? cloneState.baseBranch.trim() : ''
+
+      const footer = isConfirmPrompt
+        ? buildConfirmPromptFooter({ t, promptDraft, onClose, onSkipSend, onConfirmSend, submitting: isSubmitting })
+        : isPreparingPrompt
+          ? [
+              h('button', {
+                key: 'cancel',
+                type: 'button',
+                className: `${CN}__button`,
+                onClick: onClose,
+              }, t('cancel')),
+            ]
+          : [
+              (cloneState.status === 'error' || (cloneState.status === 'done' && hasFailure)) && h('button', {
+                key: 'retry',
+                type: 'button',
+                className: `${CN}__button`,
+                onClick: onRetry,
+              }, t('retry')),
+              h('button', {
+                key: 'close',
+                type: 'button',
+                className: `${CN}__button ${CN}__buttonPrimary`,
+                onClick: onClose,
+              }, t('close')),
+            ].filter(Boolean)
+
+      return h(DialogModal, {
+        open: true,
+        className: isConfirmPrompt ? `${CN}__cloneModalConfirm` : '',
+        title,
+        closeLabel: t('close'),
+        onClose,
+        footer,
+      },
+      h('div', { className: `${CN}__cloneModalBody` },
+        (issue.title || issue.subject) && h('p', { className: `${CN}__cloneIssueTitle` }, issue.title || issue.subject),
+        !isConfirmPrompt && requestedBaseBranch && h('p', { className: `${CN}__hint`, 'data-role': 'clone-base-branch' }, `${t('cloneBaseBranchInfo')}：${requestedBaseBranch}`),
+        isPreparingPrompt && h('p', { className: `${CN}__status`, role: 'status' }, t('detailLoading')),
+        cloneState.status === 'loading' && h('p', { className: `${CN}__status`, role: 'status' }, requestedBaseBranch ? t('cloneLoadingWithBase') : t('cloneLoading')),
+        cloneState.status === 'opening-workspace' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneOpeningWorkspace')),
+        cloneState.status === 'starting-agent' && h('p', { className: `${CN}__status`, role: 'status' }, t('cloneStartingAgent')),
+        isConfirmPrompt && renderConfirmPromptSection({
+          t,
+          promptDraft,
+          onPromptDraftChange,
+          catalogState: modelCatalogState,
+          sessionModel,
+          onSessionModelChange,
+          hintText: t('taskPromptPreviewHint'),
+          showBaseBranch: true,
+          baseBranch: cloneState.baseBranch || '',
+          onBaseBranchChange,
+          showWorkflowMode: true,
+          mode: cloneState.mode || 'direct',
+          onModeChange,
+          integration: cloneState.integration || null,
+          onIntegrationChange,
+          workflowId: cloneState.workflowId || '',
+          workflowStatus: cloneState.workflowStatus || '待派发',
+          submitting: isSubmitting,
+          submittingText: requestedBaseBranch ? t('cloneLoadingWithBase') : t('cloneLoading'),
+          error: cloneState.error || '',
+        }),
+        cloneState.status === 'empty' && h('div', { className: `${CN}__cloneEmpty`, role: 'alert' },
+          h('p', { className: `${CN}__warning` }, t('cloneNoRepos')),
+          externalLink && h('a', {
+            className: `${CN}__openLink`,
+            href: externalLink.href,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+          }, externalLink.label, h(ExternalIcon)),
+        ),
+        cloneState.status === 'error' && h('p', { className: `${CN}__error`, role: 'alert' }, cloneState.error),
+        cloneState.status === 'done' && h('div', { className: `${CN}__cloneDone` },
+          cloneState.baseDir && h('p', { className: `${CN}__hint` }, `${t('cloneTargetDir')}：${cloneState.baseDir}`),
+          h('p', {
+            className: hasFailure ? `${CN}__warning` : `${CN}__cloneSummary`,
+            role: 'status',
+          }, hasFailure ? t('clonePartialFailure') : t('cloneAllSuccess')),
+          cloneState.error && h('p', { className: `${CN}__error`, role: 'alert' }, cloneState.error),
+          h('ul', { className: `${CN}__cloneList` }, results.map((item, idx) => {
+            const badge = cloneResultBadge(t, item)
+            const baseBranch = item.baseBranch || item.baseRef || ''
+            const branchText = item.branch ? (baseBranch ? `${baseBranch} → ${item.branch}` : item.branch) : ''
+            return h('li', { key: `${item.targetDir || item.name}-${idx}`, className: `${CN}__cloneItem` },
+              h('div', { className: `${CN}__cloneItemTop` },
+                h('span', { className: `${CN}__cloneRepoName` }, item.name || item.path),
+                h('span', { className: `${CN}__issueBadge ${badge.className}`.trim() }, badge.label),
+              ),
+              branchText && h('div', { className: `${CN}__clonePath` }, `${t('cloneBranchInfo')}：${branchText}`),
+              item.targetDir && h('div', { className: `${CN}__clonePath` }, item.targetDir),
+              item.error && h('div', { className: `${CN}__cloneItemError` }, item.error),
+            )
+          })),
+        ),
+      ))
+    }
+
+    const WORKITEM_PAGE_SIZE = 20
+
+    function mergeIssueItems(existingItems, incomingItems) {
+      const byId = new Map()
+      for (const item of existingItems) {
+        if (item?.id) byId.set(item.id, item)
+      }
+      for (const item of incomingItems) {
+        if (!item?.id) continue
+        const previous = byId.get(item.id)
+        if (!previous) {
+          byId.set(item.id, item)
+        } else {
+          const relations = [...new Set([...(previous.relations ?? []), ...(item.relations ?? [])])]
+            .sort((a, b) => (a === 'assigned' ? -1 : 1) - (b === 'assigned' ? -1 : 1))
+          byId.set(item.id, { ...previous, ...item, relations })
+        }
+      }
+      return [...byId.values()]
+    }
+
+    function formatTotalSummary(t, { loadedCount, hasMore, totalCount, countStatus, countTruncated, unitLabel }) {
+      const unit = unitLabel || t('issueCount')
+      const plus = countTruncated ? '+' : ''
+      if (typeof totalCount === 'number' && Number.isFinite(totalCount)) {
+        const displayTotal = Math.max(totalCount, loadedCount)
+        if (hasMore && loadedCount < displayTotal) {
+          return `${t('totalPrefix')} ${displayTotal}${plus} ${unit}（${t('loadedCount')} ${loadedCount}）`
+        }
+        return `${t('totalPrefix')} ${displayTotal}${plus} ${unit}`
+      }
+      if (!hasMore) {
+        return `${t('totalPrefix')} ${loadedCount} ${unit}`
+      }
+      if (countStatus === 'loading') {
+        return `${t('loadedCount')} ${loadedCount} ${unit} · ${t('countingTotal')}`
+      }
+      return `${t('loadedCount')} ${loadedCount}+ ${unit}`
+    }
+
+    function IssueWorkbench({ t, rpc, workspaces, uiWorkspace, sessionRemote, autoPrompt, account, accountTools }) {
+      const [organizationId, setOrganizationId] = React.useState('')
+      const [projectId, setProjectId] = React.useState('all')
+      const [reload, setReload] = React.useState(0)
+      const [selectedIssueId, setSelectedIssueId] = React.useState(null)
+      const [state, setState] = React.useState({
+        status: 'loading',
+        data: null,
+        error: '',
+        loadingMore: false,
+        loadMoreError: '',
+      })
+      const [countState, setCountState] = React.useState({
+        status: 'idle',
+        total: null,
+        truncated: false,
+      })
+      const [cloneState, setCloneState] = React.useState({
+        status: 'idle',
+        issue: null,
+        detail: null,
+        actionKind: 'start',
+        mode: 'direct',
+        baseBranch: '',
+        integration: defaultIntegrationForm(),
+        workflowId: '',
+        workflowStatus: '待派发',
+        promptSourcePath: '',
+        baseDir: '',
+        results: [],
+        workspaceId: '',
+        promptDraft: '',
+        error: '',
+        submitting: false,
+      })
+      const [sessionModel, setSessionModel] = React.useState(null)
+      const modelCatalogState = useSessionModelCatalog(sessionRemote, cloneState.status === 'confirm-prompt')
+      const [reviewState, setReviewState] = React.useState({
+        open: false,
+        loading: false,
+        busy: false,
+        issue: null,
+        detail: null,
+        order: null,
+        workflowId: '',
+        statusText: '',
+        packet: null,
+        fixedPrompt: '',
+        dualBotRequest: '',
+        topology: 'single-agent',
+        specRef: '',
+        selfReportedVerification: '',
+        reportText: '',
+        verifyResult: null,
+        error: '',
+      })
+      const sentinelRef = React.useRef(null)
+      const loadMoreControllerRef = React.useRef(null)
+      const countControllerRef = React.useRef(null)
+      const cloneControllerRef = React.useRef(null)
+      const handingOffRef = React.useRef(false)
+      const loadingMoreRef = React.useRef(false)
+      const queryKeyRef = React.useRef('')
+      const isGitHub = account.platform === 'github'
+      const isSupportedPlatform = SUPPORTED_ISSUE_PLATFORMS.has(account.platform)
+      const canLoad = isSupportedPlatform && Boolean(rpc)
+      const canLaunchSkillSession = canLaunchSessionPrompt(sessionRemote, uiWorkspace)
+
+      React.useEffect(() => {
+        if (!canLoad) return
+        const queryKey = `${account.id}\0${organizationId}\0${projectId}\0${reload}`
+        queryKeyRef.current = queryKey
+        loadMoreControllerRef.current?.abort()
+        loadMoreControllerRef.current = null
+        countControllerRef.current?.abort()
+        countControllerRef.current = null
+        loadingMoreRef.current = false
+        const controller = new AbortController()
+        setSelectedIssueId(null)
+        setCountState({ status: 'idle', total: null, truncated: false })
+        setState(previous => ({
+          status: 'loading',
+          data: previous.data,
+          error: '',
+          loadingMore: false,
+          loadMoreError: '',
+        }))
+        void callRpc(rpc, 'load', {
+          accountId: account.id,
+          organizationId,
+          projectId,
+          pageSize: WORKITEM_PAGE_SIZE,
+        }, controller.signal).then(data => {
+          if (controller.signal.aborted || queryKeyRef.current !== queryKey) return
+          const loadedItems = data?.items ?? []
+          const firstId = loadedItems[0]?.id ?? null
+          setSelectedIssueId(firstId)
+          setState({ status: 'ready', data, error: '', loadingMore: false, loadMoreError: '' })
+
+          const hasMore = Boolean(data?.hasMore && data?.nextCursor)
+          if (typeof data?.totalCount === 'number') {
+            setCountState({ status: 'ready', total: data.totalCount, truncated: Boolean(data?.truncated) })
+          } else if (!hasMore) {
+            setCountState({ status: 'ready', total: loadedItems.length, truncated: Boolean(data?.truncated) })
+          } else {
+            const countController = new AbortController()
+            countControllerRef.current = countController
+            setCountState({ status: 'loading', total: null, truncated: false })
+            void callRpc(rpc, 'count', {
+              accountId: account.id,
+              organizationId: organizationId || data?.selectedOrganizationId || '',
+              projectId: projectId || data?.selectedProjectId || 'all',
+              scope: 'all',
+            }, countController.signal).then(countData => {
+              if (countController.signal.aborted || queryKeyRef.current !== queryKey) return
+              setCountState({
+                status: 'ready',
+                total: typeof countData?.total === 'number' ? countData.total : null,
+                truncated: Boolean(countData?.truncated),
+              })
+            }).catch(() => {
+              if (countController.signal.aborted || queryKeyRef.current !== queryKey) return
+              setCountState({ status: 'error', total: null, truncated: false })
+            })
+          }
+        }).catch(error => {
+          if (controller.signal.aborted || queryKeyRef.current !== queryKey) return
+          const message = error?.code === 'host-not-loaded'
+            ? t('hostNotLoaded')
+            : (error.message || t('issueUnavailable'))
+          setState(previous => ({
+            status: 'error',
+            data: previous.data,
+            error: message,
+            loadingMore: false,
+            loadMoreError: '',
+          }))
+        })
+        return () => {
+          controller.abort()
+          loadMoreControllerRef.current?.abort()
+          loadMoreControllerRef.current = null
+          countControllerRef.current?.abort()
+          countControllerRef.current = null
+          loadingMoreRef.current = false
+        }
+      }, [rpc, account.id, account.platform, canLoad, organizationId, projectId, reload, t])
+
+      const data = state.data
+      const loading = state.status === 'loading'
+      const loadingMore = Boolean(state.loadingMore)
+      const loadMoreError = state.loadMoreError || ''
+      const organizations = data?.organizations ?? []
+      const projects = data?.projects ?? []
+      const items = data?.items ?? []
+      const hasMore = Boolean(data?.hasMore && data?.nextCursor)
+      const selectedOrganizationId = organizationId || data?.selectedOrganizationId || (isGitHub ? 'all' : '')
+      const selectedProjectId = projectId || data?.selectedProjectId || 'all'
+      const activeIssue = items.find(item => item.id === selectedIssueId) ?? items[0] ?? null
+      const effectiveTotalCount = !hasMore
+        ? items.length
+        : (countState.total !== null
+            ? countState.total
+            : (typeof data?.totalCount === 'number' ? data.totalCount : null))
+
+      const loadMore = React.useCallback(() => {
+        if (!canLoad || state.status !== 'ready' || loadingMoreRef.current) return
+        const cursor = state.data?.nextCursor
+        if (!state.data?.hasMore || !cursor) return
+        const queryKey = queryKeyRef.current
+        loadingMoreRef.current = true
+        loadMoreControllerRef.current?.abort()
+        const controller = new AbortController()
+        loadMoreControllerRef.current = controller
+        setState(previous => ({ ...previous, loadingMore: true, loadMoreError: '' }))
+        void callRpc(rpc, 'load', {
+          accountId: account.id,
+          organizationId: selectedOrganizationId,
+          projectId: selectedProjectId,
+          pageSize: WORKITEM_PAGE_SIZE,
+          cursor,
+        }, controller.signal).then(nextData => {
+          if (controller.signal.aborted || queryKeyRef.current !== queryKey) return
+          loadingMoreRef.current = false
+          if (loadMoreControllerRef.current === controller) loadMoreControllerRef.current = null
+          const nextHasMore = Boolean(nextData?.hasMore && nextData?.nextCursor)
+          setState(previous => {
+            const prevData = previous.data || {}
+            const mergedItems = mergeIssueItems(prevData.items ?? [], nextData?.items ?? [])
+            return {
+              ...previous,
+              loadingMore: false,
+              loadMoreError: '',
+              data: {
+                ...prevData,
+                ...nextData,
+                organizations: nextData?.organizations?.length ? nextData.organizations : (prevData.organizations ?? []),
+                projects: nextData?.projects?.length ? nextData.projects : (prevData.projects ?? []),
+                items: mergedItems,
+                totalCount: !nextHasMore ? mergedItems.length : (prevData.totalCount ?? null),
+                hasMore: nextHasMore,
+                nextCursor: nextData?.nextCursor ?? null,
+                truncated: Boolean(prevData.truncated || nextData?.truncated),
+                stats: {
+                  ...(prevData.stats ?? {}),
+                  ...(nextData?.stats ?? {}),
+                  projectsTotal: Math.max(prevData.stats?.projectsTotal ?? 0, nextData?.stats?.projectsTotal ?? 0),
+                  pagesFetched: (prevData.stats?.pagesFetched ?? 0) + (nextData?.stats?.pagesFetched ?? 0),
+                  itemsScanned: (prevData.stats?.itemsScanned ?? 0) + (nextData?.stats?.itemsScanned ?? 0),
+                  itemsReturned: mergedItems.length,
+                },
+              },
+            }
+          })
+        }).catch(error => {
+          if (controller.signal.aborted || queryKeyRef.current !== queryKey) return
+          loadingMoreRef.current = false
+          if (loadMoreControllerRef.current === controller) loadMoreControllerRef.current = null
+          const message = error?.code === 'host-not-loaded'
+            ? t('hostNotLoaded')
+            : (error.message || (isGitHub ? t('loadMoreGithubError') : t('loadMoreError')))
+          setState(previous => ({ ...previous, loadingMore: false, loadMoreError: message }))
+        })
+      }, [canLoad, state.status, state.data, rpc, account.id, selectedOrganizationId, selectedProjectId, t])
+
+      React.useEffect(() => {
+        if (!hasMore || loading || loadingMore || loadMoreError) return
+        const sentinel = sentinelRef.current
+        if (!sentinel) return
+        const scrollRoot = sentinel.closest?.(`.${CN}__listScroll`)
+          ?? sentinel.closest?.(`.${CN}__page`)
+          ?? null
+        const useScrollRoot = Boolean(scrollRoot && scrollRoot.scrollHeight > scrollRoot.clientHeight)
+        const checkPosition = () => {
+          if (loadingMoreRef.current) return
+          const rect = sentinel.getBoundingClientRect()
+          const activeScrollRoot = scrollRoot && scrollRoot.scrollHeight > scrollRoot.clientHeight ? scrollRoot : null
+          const viewportBottom = activeScrollRoot
+            ? activeScrollRoot.getBoundingClientRect().bottom
+            : (typeof window !== 'undefined' ? window.innerHeight : 0)
+          if (rect.top <= viewportBottom + 160) {
+            loadMore()
+          }
+        }
+
+        let observer = null
+        if (typeof IntersectionObserver === 'function') {
+          observer = new IntersectionObserver((entries) => {
+            if (entries.some(entry => entry.isIntersecting)) {
+              loadMore()
+            }
+          }, {
+            root: useScrollRoot ? scrollRoot : null,
+            rootMargin: '160px 0px',
+          })
+          observer.observe(sentinel)
+        }
+
+        scrollRoot?.addEventListener('scroll', checkPosition, { passive: true })
+        if (typeof window !== 'undefined') {
+          window.addEventListener('scroll', checkPosition, { passive: true })
+        }
+        return () => {
+          observer?.disconnect()
+          scrollRoot?.removeEventListener('scroll', checkPosition)
+          if (typeof window !== 'undefined') {
+            window.removeEventListener('scroll', checkPosition)
+          }
+        }
+      }, [hasMore, loading, loadingMore, loadMoreError, loadMore])
+
+      const finalizeTaskWorkspaceAndPrompt = React.useCallback(async ({
+        controller, issue, actionKind, baseBranch: requestedBaseBranch = '', baseDir, results, workspaceId, sendPrompt, promptText, modelSelection = null,
+      }) => {
+        const hasConnectAndOpen = Boolean(
+          sendPrompt
+          && workspaceId
+          && canLaunchSkillSession
+          && uiWorkspace
+          && typeof uiWorkspace.connectWorkspace === 'function'
+          && typeof uiWorkspace.openSession === 'function',
+        )
+        setCloneState({
+          status: hasConnectAndOpen ? 'starting-agent' : 'opening-workspace',
+          issue,
+          actionKind,
+          baseBranch: requestedBaseBranch,
+          baseDir,
+          results,
+          workspaceId,
+          promptDraft: promptText,
+          error: '',
+        })
+        try {
+          if (hasConnectAndOpen) {
+            const sessionId = await uiWorkspace.connectWorkspace(workspaceId)
+            if (!sessionId) throw new Error('uiWorkspace.connectWorkspace returned no sessionId')
+            if (controller.signal.aborted) return
+            try {
+              await launchTaskSkillSession(sessionRemote, uiWorkspace, {
+                workspaceId,
+                sessionId,
+                prompt: promptText,
+                modelSelection,
+              })
+            } catch (skillError) {
+              if (controller.signal.aborted) return
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              const skillMsg = skillError instanceof Error ? skillError.message : String(skillError || '')
+              setCloneState({
+                status: 'done',
+                issue,
+                actionKind,
+                baseBranch: requestedBaseBranch,
+                baseDir,
+                results,
+                error: `${t('skillKickoffError')} ${skillMsg}`.trim(),
+              })
+              return
+            }
+            if (controller.signal.aborted) return
+            handingOffRef.current = true
+            try {
+              await uiWorkspace.openSession(sessionId)
+            } finally {
+              handingOffRef.current = false
+            }
+            if (controller.signal.aborted) return
+            if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+            setSessionModel(null)
+            setCloneState({
+              status: 'idle',
+              issue: null,
+              actionKind: 'start',
+              baseBranch: '',
+              baseDir: '',
+              results: [],
+              workspaceId: '',
+              promptDraft: '',
+              error: '',
+              submitting: false,
+            })
+            return
+          }
+
+          let openedSessionId = ''
+          if (workspaceId) {
+            // Opening a workspace closes this panel and unmounts this component;
+            // keep the handoff controller alive so the follow-up prompt still sends.
+            handingOffRef.current = true
+            try {
+              await uiWorkspace.openWorkspace(workspaceId, (sid) => {
+                if (typeof sid === 'string' && sid) openedSessionId = sid
+              })
+            } finally {
+              handingOffRef.current = false
+            }
+          }
+          if (controller.signal.aborted) return
+          if (!sendPrompt && modelSelection && openedSessionId && canSelectSessionModel(sessionRemote)) {
+            // The user only opens the workspace, but the picked model should still
+            // apply to the session it lands on. Best-effort: the workspace is open.
+            try {
+              remoteValue(await sessionRemote.selectModel({
+                sessionId: openedSessionId,
+                provider: modelSelection.provider,
+                model: modelSelection.model,
+                ...(modelSelection.reasoningEffort ? { reasoningEffort: modelSelection.reasoningEffort } : {}),
+              }))
+            } catch (_error) { /* Best-effort model selection after the workspace opened. */ }
+          }
+          if (sendPrompt && workspaceId) {
+            if (!canLaunchSkillSession) {
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              setCloneState({
+                status: 'done',
+                issue,
+                actionKind,
+                baseBranch: requestedBaseBranch,
+                baseDir,
+                results,
+                error: t('sessionUnavailable'),
+              })
+              return
+            }
+            setCloneState({
+              status: 'starting-agent',
+              issue,
+              actionKind,
+              baseBranch: requestedBaseBranch,
+              baseDir,
+              results,
+              error: '',
+            })
+            try {
+              await launchTaskSkillSession(sessionRemote, uiWorkspace, {
+                workspaceId,
+                sessionId: openedSessionId,
+                prompt: promptText,
+                modelSelection,
+              })
+            } catch (skillError) {
+              if (controller.signal.aborted) return
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              const skillMsg = skillError instanceof Error ? skillError.message : String(skillError || '')
+              setCloneState({
+                status: 'done',
+                issue,
+                actionKind,
+                baseBranch: requestedBaseBranch,
+                baseDir,
+                results,
+                error: `${t('skillKickoffError')} ${skillMsg}`.trim(),
+              })
+              return
+            }
+          }
+          if (controller.signal.aborted) return
+          if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+          setSessionModel(null)
+          setCloneState({
+            status: 'idle',
+            issue: null,
+            actionKind: 'start',
+            baseBranch: '',
+            baseDir: '',
+            results: [],
+            workspaceId: '',
+            promptDraft: '',
+            error: '',
+            submitting: false,
+          })
+        } catch (workspaceError) {
+          if (controller.signal.aborted) return
+          if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+          const detailMsg = workspaceError instanceof Error ? workspaceError.message : String(workspaceError || '')
+          setCloneState({
+            status: 'done',
+            issue,
+            actionKind,
+            baseBranch: requestedBaseBranch,
+            baseDir,
+            results,
+            error: `${t('cloneWorkspaceError')} ${detailMsg}`.trim(),
+          })
+        }
+      }, [canLaunchSkillSession, sessionRemote, uiWorkspace, t])
+
+      const startCloneRepos = React.useCallback((issue, actionKind = 'start') => {
+        if (!canLoad || !issue?.id) return
+        const orgId = issue.organizationId || data?.selectedOrganizationId || selectedOrganizationId
+        const promptConfig = normalizeAutoPromptConfig(autoPrompt)
+        const worktreeBranch = buildTaskWorktreeBranch(issue)
+        const promptKind = actionKind === 'continue' ? 'task-continue' : 'task-start'
+        const canOpenWorkspaceEnv = Boolean(
+          workspaces
+          && typeof workspaces.create === 'function'
+          && uiWorkspace
+          && typeof uiWorkspace.openWorkspace === 'function',
+        )
+        cloneControllerRef.current?.abort()
+        const controller = new AbortController()
+        cloneControllerRef.current = controller
+        setSessionModel(null)
+
+        // Confirm-first mode: fetch detail, check existing order, and render from
+        // live truth-source BEFORE cloning so the user can pick mode/baseBranch or cancel safely.
+        if (promptConfig.enabled && promptConfig.confirmBeforeSend && canLaunchSkillSession && canOpenWorkspaceEnv) {
+          setCloneState({
+            status: 'preparing-prompt',
+            issue,
+            detail: null,
+            actionKind,
+            mode: 'direct',
+            baseBranch: '',
+            integration: defaultIntegrationForm(),
+            workflowId: '',
+            workflowStatus: '待派发',
+            promptSourcePath: '',
+            baseDir: '',
+            results: [],
+            workspaceId: '',
+            promptDraft: '',
+            error: '',
+            submitting: false,
+          })
+          void (async () => {
+            const [detail, existingInfo] = await Promise.all([
+              callRpc(rpc, 'detail', {
+                accountId: account.id,
+                organizationId: orgId,
+                issueId: issue.id,
+              }, controller.signal).catch(() => null),
+              callRpc(rpc, 'getWorkflowOrder', {
+                taskId: issue.id,
+                branch: worktreeBranch,
+              }, controller.signal).catch(() => null),
+            ])
+            if (controller.signal.aborted) return
+            const existingOrder = await reconcileOrderWithTerminalTicket(
+              rpc, existingInfo?.order || null, detail, issue, controller.signal,
+            )
+            if (controller.signal.aborted) return
+            const initialMode = existingOrder?.mode === 'integration' ? 'integration' : 'direct'
+            const initialBaseBranch = existingOrder?.baseBranch && existingOrder.baseBranch !== 'origin/master'
+              ? existingOrder.baseBranch
+              : ''
+            const initialIntegration = seedIntegrationFormFromDescription(
+              integrationFormFromCoordination(
+                existingOrder?.integration,
+                existingInfo?.coordination,
+              ),
+              { detail, issue, items },
+            )
+            const initialIntegrationPayload = initialMode === 'integration'
+              ? buildIntegrationPayloadFromForm(initialIntegration, worktreeBranch)
+              : null
+            try {
+              const rendered = await callRpc(rpc, 'renderPrompt', {
+                accountId: account.id,
+                platform: account.platform,
+                kind: promptKind,
+                mode: initialMode,
+                baseBranch: initialBaseBranch,
+                worktreeBranch,
+                issue,
+                detail,
+                autoPrompt: promptConfig,
+                ...(initialIntegrationPayload ? { integration: initialIntegrationPayload } : {}),
+                ...(existingOrder?.workflowId ? { workflowId: existingOrder.workflowId } : {}),
+                validateGate: false,
+              }, controller.signal)
+              if (controller.signal.aborted) return
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              setCloneState({
+                status: 'confirm-prompt',
+                issue,
+                detail,
+                actionKind,
+                mode: rendered?.mode || initialMode,
+                baseBranch: initialBaseBranch,
+                integration: initialIntegration,
+                workflowId: rendered?.workflowId || existingOrder?.workflowId || '',
+                workflowStatus: rendered?.status || existingOrder?.status || '待派发',
+                promptSourcePath: rendered?.sourcePath || '',
+                baseDir: '',
+                results: [],
+                workspaceId: '',
+                promptDraft: rendered?.rendered || rendered?.prompt || '',
+                error: '',
+                submitting: false,
+              })
+            } catch (renderError) {
+              if (controller.signal.aborted) return
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              const message = renderError?.code === 'host-not-loaded'
+                ? t('hostNotLoaded')
+                : (renderError?.message || t('workflowPromptSourceError'))
+              setCloneState({
+                status: 'error',
+                issue,
+                detail,
+                actionKind,
+                mode: initialMode,
+                baseBranch: initialBaseBranch,
+                integration: initialIntegration,
+                workflowId: existingOrder?.workflowId || '',
+                workflowStatus: existingOrder?.status || '待派发',
+                promptSourcePath: '',
+                baseDir: '',
+                results: [],
+                workspaceId: '',
+                promptDraft: '',
+                error: message,
+                submitting: false,
+              })
+            }
+          })()
+          return
+        }
+
+        // Direct mode (confirmBeforeSend=false or autoPrompt disabled)
+        setCloneState({
+          status: 'loading',
+          issue,
+          detail: null,
+          actionKind,
+          mode: 'direct',
+          baseBranch: '',
+          integration: defaultIntegrationForm(),
+          workflowId: '',
+          workflowStatus: '待派发',
+          promptSourcePath: '',
+          baseDir: '',
+          results: [],
+          workspaceId: '',
+          promptDraft: '',
+          error: '',
+          submitting: false,
+        })
+        void (async () => {
+          let detail = null
+          let promptText = ''
+          let workflowId = ''
+          let promptSourcePath = ''
+          let currentOrderStatus = '待派发'
+          if (promptConfig.enabled) {
+            detail = await callRpc(rpc, 'detail', {
+              accountId: account.id,
+              organizationId: orgId,
+              issueId: issue.id,
+            }, controller.signal).catch(() => null)
+            if (controller.signal.aborted) return
+            const rendered = await callRpc(rpc, 'renderPrompt', {
+              accountId: account.id,
+              platform: account.platform,
+              kind: promptKind,
+              mode: 'direct',
+              baseBranch: '',
+              worktreeBranch,
+              issue,
+              detail,
+              autoPrompt: promptConfig,
+              validateGate: false,
+            }, controller.signal)
+            if (controller.signal.aborted) return
+            promptText = String(rendered?.rendered || rendered?.prompt || '').trim()
+            workflowId = rendered?.workflowId || ''
+            promptSourcePath = rendered?.sourcePath || ''
+            currentOrderStatus = rendered?.status || '待派发'
+            const preStatus = resolvePreDispatchStatus(currentOrderStatus)
+            await callRpc(rpc, 'saveWorkflowOrder', {
+              order: {
+                workflowId,
+                mode: 'direct',
+                status: preStatus,
+                baseBranch: 'origin/master',
+                target: {
+                  kind: 'issue',
+                  platform: account.platform,
+                  id: issue.id,
+                  serialNumber: issue.serialNumber || '',
+                  title: issue.title || issue.subject || '',
+                  url: taskIssueUrl(account.platform, issue, detail),
+                },
+                workspace: { branch: worktreeBranch },
+                prompt: {
+                  kind: promptKind,
+                  rendered: promptText,
+                  sourcePath: promptSourcePath,
+                  confirmedAt: new Date().toISOString(),
+                },
+              },
+              transitionReason: '自动派发前写入派工单',
+            }, controller.signal)
+            currentOrderStatus = preStatus
+            if (controller.signal.aborted) return
+          }
+
+          const result = await callRpc(rpc, 'cloneRepos', {
+            accountId: account.id,
+            organizationId: orgId,
+            issueId: issue.id,
+            worktreeBranch,
+            ...(workflowId ? { mode: 'direct', workflowId } : {}),
+          }, controller.signal)
+          if (controller.signal.aborted) return
+          const results = Array.isArray(result?.results) ? result.results : []
+          if (result?.empty || results.length === 0) {
+            if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+            setCloneState({
+              status: 'empty',
+              issue,
+              detail,
+              actionKind,
+              mode: 'direct',
+              baseBranch: '',
+              integration: defaultIntegrationForm(),
+              workflowId,
+              workflowStatus: '待派发',
+              promptSourcePath,
+              baseDir: result?.baseDir || '',
+              results: [],
+              workspaceId: '',
+              promptDraft: '',
+              error: '',
+              submitting: false,
+            })
+            return
+          }
+
+          const readyRepos = results.filter(
+            item => (item.status === 'cloned' || item.status === 'exists') && item.targetDir,
+          )
+          const hasFailure = results.some(item => item.status === 'failed')
+          const canOpenWorkspace = Boolean(!hasFailure && readyRepos.length > 0 && canOpenWorkspaceEnv)
+
+          if (canOpenWorkspace) {
+            setCloneState({
+              status: 'opening-workspace',
+              issue,
+              detail,
+              actionKind,
+              mode: 'direct',
+              baseBranch: '',
+              integration: defaultIntegrationForm(),
+              workflowId,
+              workflowStatus: '待派发',
+              promptSourcePath,
+              baseDir: result?.baseDir || '',
+              results,
+              workspaceId: '',
+              promptDraft: promptText,
+              error: '',
+              submitting: false,
+            })
+            try {
+              let primaryWorkspace = null
+              for (const repo of readyRepos) {
+                if (controller.signal.aborted) return
+                const created = await workspaces.create({ path: repo.targetDir })
+                if (!primaryWorkspace && created?.workspaceId) {
+                  primaryWorkspace = created
+                }
+              }
+              if (controller.signal.aborted) return
+              const shouldAutoPrompt = Boolean(primaryWorkspace?.workspaceId && promptConfig.enabled && promptText)
+              if (shouldAutoPrompt && workflowId) {
+                await callRpc(rpc, 'saveWorkflowOrder', {
+                  order: {
+                    workflowId,
+                    mode: 'direct',
+                    status: resolveActiveDispatchStatus(currentOrderStatus, '研发中'),
+                    baseBranch: readyRepos[0]?.baseBranch || 'origin/master',
+                    workspace: {
+                      path: readyRepos[0]?.targetDir || '',
+                      branch: readyRepos[0]?.branch || worktreeBranch,
+                    },
+                    prompt: {
+                      kind: promptKind,
+                      rendered: promptText,
+                      sourcePath: promptSourcePath,
+                      confirmedAt: new Date().toISOString(),
+                    },
+                  },
+                  transitionReason: '环境就绪，启动研发会话',
+                }, controller.signal).catch(() => null)
+              }
+              await finalizeTaskWorkspaceAndPrompt({
+                controller,
+                issue,
+                actionKind,
+                baseBranch: '',
+                baseDir: result?.baseDir || '',
+                results,
+                workspaceId: primaryWorkspace?.workspaceId || '',
+                sendPrompt: shouldAutoPrompt,
+                promptText,
+                modelSelection: null,
+              })
+              return
+            } catch (workspaceError) {
+              if (controller.signal.aborted) return
+              if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+              const detailMsg = workspaceError instanceof Error ? workspaceError.message : String(workspaceError || '')
+              await persistExistingWorkflowBlocked(
+                rpc,
+                workflowId,
+                `工作区或会话异常：${detailMsg}`,
+              ).catch(() => null)
+              setCloneState({
+                status: 'done',
+                issue,
+                detail,
+                actionKind,
+                mode: 'direct',
+                baseBranch: '',
+                integration: defaultIntegrationForm(),
+                workflowId,
+                workflowStatus: '已阻塞',
+                promptSourcePath,
+                baseDir: result?.baseDir || '',
+                results,
+                workspaceId: '',
+                promptDraft: '',
+                error: `${t('cloneWorkspaceError')} ${detailMsg}`.trim(),
+                submitting: false,
+              })
+              return
+            }
+          }
+
+          if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+          setCloneState({
+            status: 'done',
+            issue,
+            detail,
+            actionKind,
+            mode: 'direct',
+            baseBranch: '',
+            integration: defaultIntegrationForm(),
+            workflowId,
+            workflowStatus: hasFailure ? '已阻塞' : '待派发',
+            promptSourcePath,
+            baseDir: result?.baseDir || '',
+            results,
+            workspaceId: '',
+            promptDraft: '',
+            error: '',
+            submitting: false,
+          })
+        })().catch(async (error) => {
+          if (controller.signal.aborted) return
+          if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+          const message = error?.code === 'host-not-loaded'
+            ? t('hostNotLoaded')
+            : (error.message || t('cloneError'))
+          await persistExistingWorkflowBlocked(rpc, workflowId, `环境准备异常：${message}`).catch(() => null)
+          setCloneState({
+            status: 'error',
+            issue,
+            detail: null,
+            actionKind,
+            mode: 'direct',
+            baseBranch: '',
+            integration: defaultIntegrationForm(),
+            workflowId: '',
+            workflowStatus: '已阻塞',
+            promptSourcePath: '',
+            baseDir: '',
+            results: [],
+            workspaceId: '',
+            promptDraft: '',
+            error: message,
+            submitting: false,
+          })
+        })
+      }, [canLoad, canLaunchSkillSession, autoPrompt, finalizeTaskWorkspaceAndPrompt, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, uiWorkspace, account.id, account.platform, t])
+
+      const submitConfirmedTaskPrompt = React.useCallback((sendPrompt) => {
+        if (cloneState.status !== 'confirm-prompt' || cloneState.submitting || !cloneState.issue?.id) return
+        const organizationId = cloneState.issue.organizationId || data?.selectedOrganizationId || selectedOrganizationId
+        const context = createTaskSubmission({
+          cloneState, sendPrompt, organizationId, platform: account.platform,
+          catalogState: modelCatalogState, sessionModel,
+        })
+        if (context.error) {
+          setCloneState(previous => (previous.status === 'confirm-prompt'
+            ? { ...previous, submitting: false, error: context.error }
+            : previous))
+          return
+        }
+        cloneControllerRef.current?.abort()
+        const controller = new AbortController()
+        cloneControllerRef.current = controller
+        if (cloneState.workspaceId) {
+          void finalizeTaskWorkspaceAndPrompt({
+            controller,
+            issue: context.issue,
+            actionKind: context.actionKind,
+            baseBranch: context.baseBranch,
+            baseDir: cloneState.baseDir || '',
+            results: cloneState.results || [],
+            workspaceId: cloneState.workspaceId,
+            sendPrompt: Boolean(context.sendPrompt && context.promptText),
+            promptText: context.promptText,
+            modelSelection: context.modelSelection,
+          })
+          return
+        }
+        let persistedWorkflowId = context.workflowId
+        const runtime = {
+          rpc, workspaces, account, controller, t,
+          setCloneState,
+          finalize: finalizeTaskWorkspaceAndPrompt,
+          clearController: () => {
+            if (cloneControllerRef.current === controller) cloneControllerRef.current = null
+          },
+          onPersisted: id => { persistedWorkflowId = id },
+        }
+        setCloneState(previous => (previous.status === 'confirm-prompt'
+          ? { ...previous, submitting: true, error: '' }
+          : previous))
+        void executeTaskSubmission(context, runtime)
+          .catch(error => handleTaskSubmissionError(runtime, persistedWorkflowId, error))
+      }, [cloneState, finalizeTaskWorkspaceAndPrompt, modelCatalogState, sessionModel, data?.selectedOrganizationId, selectedOrganizationId, rpc, workspaces, account.id, account.platform, t])
+
+      const confirmSendTaskPrompt = React.useCallback(() => {
+        submitConfirmedTaskPrompt(true)
+      }, [submitConfirmedTaskPrompt])
+
+      const skipSendTaskPrompt = React.useCallback(() => {
+        submitConfirmedTaskPrompt(false)
+      }, [submitConfirmedTaskPrompt])
+
+      const updateTaskBaseBranch = React.useCallback((nextBaseBranch) => {
+        setCloneState(previous => (previous.status === 'confirm-prompt' && !previous.submitting
+          ? {
+              ...previous,
+              baseBranch: nextBaseBranch,
+              promptDraft: syncBaseBranchInPrompt(previous.promptDraft, nextBaseBranch),
+              error: '',
+            }
+          : previous))
+      }, [])
+
+      const refreshTaskPrompt = React.useCallback((snapshot, loadServer = false) => {
+        void (async () => {
+          let effective = snapshot
+          if (loadServer && snapshot.mode === 'integration' && snapshot.integration?.featureSlug) {
+            const server = await callRpc(rpc, 'getIntegrationCoordination', {
+              featureSlug: snapshot.integration.featureSlug,
+            })
+            const integration = integrationFormFromCoordination(snapshot.integration, server?.coordination)
+            effective = { ...snapshot, integration, baseBranch: integration.integrationBranch || snapshot.baseBranch }
+            setCloneState(previous => applyIntegrationTruth(previous, effective))
+          }
+          const rendered = await callRpc(
+            rpc,
+            'renderPrompt',
+            buildTaskPromptRequest(effective, account, autoPrompt),
+          )
+          setCloneState(previous => applyTaskPromptResult(previous, effective, rendered))
+        })().catch((err) => {
+          setCloneState(previous => (taskPromptContextMatches(previous, snapshot)
+            ? { ...previous, error: err?.message || t('workflowPromptSourceError') }
+            : previous))
+        })
+      }, [rpc, autoPrompt, account.id, account.platform, t])
+
+      const updateTaskMode = React.useCallback((nextMode) => {
+        const nextSnapshot = deriveTaskModeSnapshot(cloneState, nextMode, items)
+        if (nextSnapshot === cloneState || !nextSnapshot.issue || !rpc) return
+        setCloneState(nextSnapshot)
+        refreshTaskPrompt(nextSnapshot, nextSnapshot.mode === 'integration')
+      }, [cloneState, rpc, refreshTaskPrompt])
+
+      const updateTaskIntegration = React.useCallback((nextIntegration) => {
+        const previous = cloneState
+        if (previous.status !== 'confirm-prompt' || previous.submitting) return
+        const clean = defaultIntegrationForm(nextIntegration)
+        const nextBaseBranch = previous.mode === 'integration' && clean.integrationBranch
+          ? clean.integrationBranch
+          : previous.baseBranch
+        const nextSnapshot = {
+          ...previous,
+          integration: clean,
+          baseBranch: nextBaseBranch,
+          promptDraft: nextBaseBranch !== previous.baseBranch
+            ? syncBaseBranchInPrompt(previous.promptDraft, nextBaseBranch)
+            : previous.promptDraft,
+          error: '',
+        }
+        setCloneState(nextSnapshot)
+        const loadServer = clean.featureSlug !== previous.integration?.featureSlug
+          || clean.sliceId !== previous.integration?.sliceId
+        refreshTaskPrompt(nextSnapshot, loadServer)
+      }, [cloneState, refreshTaskPrompt])
+
+      const updateTaskPromptDraft = React.useCallback((nextText) => {
+        setCloneState(previous => (previous.status === 'confirm-prompt' && !previous.submitting
+          ? { ...previous, promptDraft: nextText }
+          : previous))
+      }, [])
+
+      const closeCloneModal = React.useCallback(() => {
+        handingOffRef.current = false
+        cloneControllerRef.current?.abort()
+        cloneControllerRef.current = null
+        setSessionModel(null)
+        setCloneState({
+          status: 'idle',
+          issue: null,
+          detail: null,
+          actionKind: 'start',
+          mode: 'direct',
+          baseBranch: '',
+          integration: defaultIntegrationForm(),
+          workflowId: '',
+          workflowStatus: '待派发',
+          promptSourcePath: '',
+          baseDir: '',
+          results: [],
+          workspaceId: '',
+          promptDraft: '',
+          error: '',
+          submitting: false,
+        })
+      }, [])
+
+      const openReviewHandoff = React.useCallback((issue, detail = null) => {
+        if (!issue?.id || !rpc) return
+        setReviewState({
+          open: true,
+          loading: true,
+          busy: false,
+          issue,
+          detail: detail || issue,
+          order: null,
+          workflowId: '',
+          statusText: '',
+          packet: null,
+          fixedPrompt: '',
+          dualBotRequest: '',
+          topology: 'single-agent',
+          specRef: '',
+          selfReportedVerification: '',
+          reportText: '',
+          verifyResult: null,
+          error: '',
+        })
+        void callRpc(rpc, 'getWorkflowOrder', {
+          taskId: issue.id,
+          branch: buildTaskWorktreeBranch(issue),
+        }).then(async (res) => {
+          const order = await reconcileOrderWithTerminalTicket(rpc, res?.order || null, detail, issue)
+          setReviewState(previous => (previous.open && previous.issue?.id === issue.id
+            ? {
+                ...previous,
+                loading: false,
+                order,
+                workflowId: order?.workflowId || '',
+                statusText: order?.status || '',
+                specRef: order?.specRef || '',
+                packet: order?.review?.packet || null,
+              }
+            : previous))
+        }).catch((err) => {
+          setReviewState(previous => (previous.open && previous.issue?.id === issue.id
+            ? { ...previous, loading: false, error: err?.message || '读取派工单失败。' }
+            : previous))
+        })
+      }, [rpc])
+
+      const updateReviewState = React.useCallback((patch) => {
+        setReviewState(previous => ({ ...previous, ...patch }))
+      }, [])
+
+      const closeReviewHandoff = React.useCallback(() => {
+        setReviewState(previous => ({ ...previous, open: false }))
+      }, [])
+
+      React.useEffect(() => () => {
+        if (!handingOffRef.current) {
+          cloneControllerRef.current?.abort()
+        }
+        cloneControllerRef.current = null
+      }, [])
+
+      if (!isSupportedPlatform) {
+        return h('section', { className: `${CN}__issues` },
+          accountTools && h('div', { className: `${CN}__issueToolbar` },
+            h('div', { className: `${CN}__issueToolbarLeft` }, accountTools),
+          ),
+          h('div', { className: `${CN}__issueUnsupported` },
+            h('h2', null, t('unsupportedIssues')),
+            h('p', null, t('unsupportedDescription')),
+          ),
+        )
+      }
+      if (!rpc) {
+        return h('section', { className: `${CN}__issues` },
+          accountTools && h('div', { className: `${CN}__issueToolbar` },
+            h('div', { className: `${CN}__issueToolbarLeft` }, accountTools),
+          ),
+          h('p', { className: `${CN}__error`, role: 'alert' }, t('issueUnavailable')),
+        )
+      }
+
+      const orgOptions = isGitHub
+        ? [
+            { value: 'all', label: t('allOwners') },
+            ...organizations.map(item => ({ value: item.id, label: item.name })),
+          ]
+        : organizations.map(item => ({ value: item.id, label: item.name }))
+      const projectOptions = [
+        { value: 'all', label: isGitHub ? t('allRepositories') : t('allProjects') },
+        ...projects.map(item => ({ value: item.id, label: item.name })),
+      ]
+      const summaryText = formatTotalSummary(t, {
+        loadedCount: items.length,
+        hasMore,
+        totalCount: effectiveTotalCount,
+        countStatus: countState.status,
+        countTruncated: countState.truncated || Boolean(data?.truncated),
+        unitLabel: isGitHub ? t('githubIssueCount') : t('issueCount'),
+      })
+
+      return h('section', { className: `${CN}__issues`, 'aria-label': isGitHub ? t('githubIssues') : t('issues'), 'aria-busy': loading || loadingMore },
+        h('div', { className: `${CN}__issueToolbar` },
+          h('div', { className: `${CN}__issueToolbarLeft` }, accountTools),
+          h('div', { className: `${CN}__issueToolbarRight` },
+            data && h(NativeSelect, {
+              className: `${CN}__filterSelect`,
+              value: selectedOrganizationId,
+              options: orgOptions,
+              disabled: loading || orgOptions.length === 0 || (isGitHub && organizations.length === 0),
+              ariaLabel: isGitHub ? t('owner') : t('organization'),
+              placeholder: isGitHub ? t('allOwners') : t('organization'),
+              onChange: nextOrg => { setOrganizationId(nextOrg); setProjectId('all') },
+            }),
+            data && h(NativeSelect, {
+              className: `${CN}__filterSelect`,
+              value: selectedProjectId,
+              options: projectOptions,
+              disabled: loading || projects.length === 0,
+              ariaLabel: isGitHub ? t('repository') : t('project'),
+              placeholder: isGitHub ? t('allRepositories') : t('allProjects'),
+              onChange: nextProject => setProjectId(nextProject),
+            }),
+            h('button', {
+              type: 'button', className: `${CN}__button`, disabled: loading,
+              onClick: () => setReload(value => value + 1),
+            }, h(RefreshIcon), loading ? t('refreshing') : t('refresh')),
+          ),
+        ),
+        loading && h('p', { className: `${CN}__status`, role: 'status' }, isGitHub ? t('githubIssuesLoading') : t('issuesLoading')),
+        state.status === 'error' && h('div', { className: `${CN}__issueError`, role: 'alert' },
+          h('p', { className: `${CN}__error` }, state.error),
+          h('button', { type: 'button', className: `${CN}__button`, onClick: () => setReload(value => value + 1) }, t('retry')),
+        ),
+        !isGitHub && data && !loading && organizations.length === 0 && h('p', { className: `${CN}__status` }, t('noOrganizations')),
+        !isGitHub && data && !loading && organizations.length > 0 && projects.length === 0 && h('p', { className: `${CN}__status` }, t('noProjects')),
+        isGitHub && data && !loading && items.length === 0 && projects.length === 0 && h('p', { className: `${CN}__status` }, t('noRepositories')),
+        (data?.truncated || countState.truncated) && h('p', { className: `${CN}__warning`, role: 'status' }, t('truncated')),
+        !isGitHub && data && !loading && items.length === 0 && organizations.length > 0 && projects.length > 0 && h('div', { className: `${CN}__issueEmpty` },
+          h('h3', null, t('noIssues')),
+          h('p', null, t('noIssuesDescription')),
+        ),
+        isGitHub && data && !loading && items.length === 0 && projects.length > 0 && h('div', { className: `${CN}__issueEmpty` },
+          h('h3', null, t('noGithubIssues')),
+          h('p', null, t('noGithubIssuesDescription')),
+        ),
+        items.length > 0 && h('div', { className: `${CN}__split` },
+          h('div', { className: `${CN}__listPane` },
+            h('div', { className: `${CN}__listHeader` },
+              h('span', { className: `${CN}__issueSummary` }, summaryText),
+            ),
+            h('div', { className: `${CN}__listScroll` },
+              items.map(issue =>
+                h(IssueListItem, {
+                  key: issue.id,
+                  t,
+                  issue,
+                  selected: activeIssue?.id === issue.id,
+                  cloning: (cloneState.status === 'preparing-prompt'
+                    || cloneState.status === 'loading'
+                    || cloneState.status === 'opening-workspace'
+                    || cloneState.status === 'starting-agent'
+                    || Boolean(cloneState.submitting))
+                    && cloneState.issue?.id === issue.id,
+                  onSelect: () => setSelectedIssueId(issue.id),
+                  onStartOrContinue: startCloneRepos,
+                })),
+              !loading && hasMore && h('div', {
+                ref: sentinelRef, className: `${CN}__loadMoreSentinel`, 'aria-hidden': true,
+              }),
+              !loading && loadingMore && h('p', {
+                className: `${CN}__status ${CN}__loadMoreStatus`, role: 'status',
+              }, isGitHub ? t('loadingMoreGithub') : t('loadingMore')),
+              !loading && !loadingMore && loadMoreError && h('div', {
+                className: `${CN}__issueError ${CN}__loadMoreError`, role: 'alert',
+              },
+              h('p', { className: `${CN}__error` }, loadMoreError),
+              h('button', { type: 'button', className: `${CN}__button`, onClick: loadMore }, t('retry'))),
+              !loading && !loadingMore && !loadMoreError && hasMore && h('div', {
+                className: `${CN}__loadMoreRow`,
+              }, h('button', { type: 'button', className: `${CN}__button`, onClick: loadMore }, t('loadMore'))),
+              !loading && !loadingMore && !loadMoreError && !hasMore && h('p', {
+                className: `${CN}__loadMoreEnd`,
+              }, isGitHub ? t('noMoreGithubIssues') : t('noMoreIssues')),
+            ),
+          ),
+          h('div', { className: `${CN}__detailPane` },
+            h(IssueDetailPane, {
+              t,
+              rpc,
+              platform: account.platform,
+              accountId: account.id,
+              organizationId: activeIssue?.organizationId || data?.selectedOrganizationId || selectedOrganizationId,
+              issue: activeIssue,
+              onOpenReviewHandoff: openReviewHandoff,
+            }),
+          ),
+        ),
+        h(TaskCloneModal, {
+          t,
+          platform: account.platform,
+          cloneState,
+          onClose: closeCloneModal,
+          onRetry: () => startCloneRepos(cloneState.issue, cloneState.actionKind),
+          onPromptDraftChange: updateTaskPromptDraft,
+          onBaseBranchChange: updateTaskBaseBranch,
+          onModeChange: updateTaskMode,
+          onIntegrationChange: updateTaskIntegration,
+          onConfirmSend: confirmSendTaskPrompt,
+          onSkipSend: skipSendTaskPrompt,
+          modelCatalogState,
+          sessionModel,
+          onSessionModelChange: setSessionModel,
+        }),
+        h(ReviewHandoffModal, {
+          t,
+          rpc,
+          platform: account.platform,
+          reviewState,
+          onClose: closeReviewHandoff,
+          onUpdate: updateReviewState,
+        }),
+      )
+    }
